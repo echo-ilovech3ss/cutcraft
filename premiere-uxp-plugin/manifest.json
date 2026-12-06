@@ -1,0 +1,42 @@
+{
+  "id": "com.cutcraft.premiere.bridge",
+  "name": "CutCraft Bridge",
+  "version": "1.0.0",
+  "main": "index.html",
+  "manifestVersion": 5,
+  "host": {
+    "app": "premierepro",
+    "minVersion": "25.1.0"
+  },
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "cutcraftPanel",
+      "label": {
+        "default": "CutCraft Bridge"
+      },
+      "minimumSize": {
+        "width": 260,
+        "height": 340
+      },
+      "maximumSize": {
+        "width": 800,
+        "height": 1200
+      },
+      "preferredDockedSize": {
+        "width": 320,
+        "height": 480
+      },
+      "preferredFloatingSize": {
+        "width": 360,
+        "height": 520
+      }
+    }
+  ],
+  "requiredPermissions": {
+    "network": {
+      "domains": ["all"]
+    },
+    "localFileSystem": "request"
+  }
+}

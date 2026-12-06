@@ -1,0 +1,32 @@
+# Build outputs
+/backend/target/
+/frontend/node_modules/
+/frontend/dist/
+**/*.rs.bk
+
+# Runtime data, downloads, scratch media
+/data/jobs/
+/data/uploads/
+/data/exports/
+reel.mp4
+reel.info.json
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.m4a
+*.mp3
+*.xml
+!premiere-uxp-plugin/**/*.xml
+!skills/**/*.xml
+
+# Environment / secrets
+.env
+.env.local
+data/config.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
