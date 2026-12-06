@@ -365,6 +365,17 @@ export function ProgramMonitor({
               <span>Send to Premiere</span>
             </button>
 
+            {activeJob.exports.preview_video && (
+              <a
+                href={api.downloadUrl(activeJob.id, 'preview_video')}
+                download={`${activeJob.timeline?.name || 'cutcraft'}_2026_VFX.mp4`}
+                title="Download rendered 60fps 2026 VFX MP4"
+                className="h-7 px-2.5 rounded-[3px] bg-[#22252A] hover:bg-[#2C3037] border border-[#5DC284]/45 text-xs text-[#9AD4AF] flex items-center gap-1 shrink-0"
+              >
+                <Download className="w-3 h-3 text-[#5DC284]" />
+                <span>VFX .mp4</span>
+              </a>
+            )}
             {activeJob.exports.premiere_xml && (
               <a
                 href={api.downloadUrl(activeJob.id, 'premiere_xml')}

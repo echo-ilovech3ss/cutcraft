@@ -320,7 +320,25 @@ async fn upload_media(
             .await
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-        if let Ok(pr) = pipeline::downloader::probe_media(&dest).await {
+        let ext = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(ext.as_str(), "srt" | "vtt" | "lrc") {
+            probes.push(VideoProbe {
+                path: pipeline::downloader::strip_win_prefix(&dest),
+                filename: safe,
+                width: 0,
+                height: 0,
+                fps: 0.0,
+                duration_sec: 0.0,
+                has_audio: false,
+                sample_rate: 0,
+                audio_channels: 0,
+                codec: ext,
+            });
+        } else if let Ok(pr) = pipeline::downloader::probe_media(&dest).await {
             probes.push(pr);
         }
     }

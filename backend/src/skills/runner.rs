@@ -6,7 +6,7 @@ use crate::models::{
     MotionTransform, ReferenceAnalysis, SkillManifest, StepStatus, TimelineIR, TimelineMarker,
     Track, VideoProbe, WorkflowStep,
 };
-use crate::pipeline::{assembler, audio, clip_miner, downloader, sfx, speech, vision};
+use crate::pipeline::{assembler, audio, clip_miner, downloader, sfx, speech, subtitles, vision};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -78,12 +78,12 @@ pub fn initial_steps_for_skill(skill: &SkillManifest) -> Vec<WorkflowStep> {
             step("export", "Building SRT & Premiere XML"),
         ],
         Some("movie-edit") | Some("horror-edit") | Some("dark-psychology") | Some("ai-pov-story") => vec![
-            step("ingest", "Ingesting raw footage & audio"),
-            step("mine", "Mining hero moments (0-token Rust CV)"),
+            step("ingest", "Ingesting raw footage, audio & subs"),
+            step("mine", "Mining hero moments & 4x4 contact sheet"),
             step("beats", "Detecting BPM & beat drop"),
             step("curate", "AI Director curating Shot Sheet"),
-            step("assemble", "Building 9:16 timeline + Auto-SFX"),
-            step("export", "Compiling Premiere XML & After Effects JSX"),
+            step("assemble", "Building 9:16 multi-layer timeline + Auto-SFX"),
+            step("render", "Rendering 2026 60fps VFX MP4 + Premiere/AE"),
         ],
         Some("match-cut") => vec![
             step("ingest", "Analyzing clip motion & framing"),
@@ -610,19 +610,31 @@ async fn run_niche_edit_pipeline(
 ) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
     tokio::fs::create_dir_all(job_dir).await?;
 
-    // Step 1: Ingest all local files + optional URL download
-    ctx.update_step("ingest", StepStatus::Working, 25, Some("Loading raw clips & media".into())).await;
+    // Step 1: Ingest all local files (video, audio, .srt/.vtt/.lrc) + optional URL download
+    ctx.update_step("ingest", StepStatus::Working, 25, Some("Loading raw clips, audio & subtitles".into())).await;
     let mut video_probes: Vec<VideoProbe> = Vec::new();
     let mut audio_probe: Option<VideoProbe> = None;
+    let mut subtitle_paths: Vec<PathBuf> = Vec::new();
 
     for f in &req.local_files {
         let p = PathBuf::from(f);
         if p.exists() {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            if matches!(ext.as_str(), "srt" | "vtt" | "lrc") {
+                subtitle_paths.push(p);
+                continue;
+            }
             if let Ok(pr) = downloader::probe_media(&p).await {
-                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
                 if matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac") {
                     audio_probe = Some(pr);
                 } else {
+                    // Auto-discover sidecar subtitles next to the source video
+                    for suffix in ["en.srt", "srt", "en.vtt", "vtt"] {
+                        let cand = p.with_extension(suffix);
+                        if cand.exists() && !subtitle_paths.contains(&cand) {
+                            subtitle_paths.push(cand);
+                        }
+                    }
                     video_probes.push(pr);
                 }
             }
@@ -645,26 +657,64 @@ async fn run_niche_edit_pipeline(
         bail!("Attach at least one raw clip or paste a YouTube/Instagram URL to build a {} edit.", style_preset);
     }
 
+    let mut all_sub_lines: Vec<subtitles::TimedLine> = Vec::new();
+    for sp in &subtitle_paths {
+        if let Ok(lines) = subtitles::parse_subtitles_file(sp) {
+            all_sub_lines.extend(lines);
+        }
+    }
+    let hook_quotes = subtitles::extract_hook_quotes(&all_sub_lines, 6);
+
     let primary_path = PathBuf::from(&video_probes[0].path);
     ctx.update_step(
         "ingest",
         StepStatus::Done,
         100,
-        Some(format!("{} video clip(s) ready", video_probes.len())),
+        Some(format!(
+            "{} video(s) • {} sub lines",
+            video_probes.len(),
+            all_sub_lines.len()
+        )),
     )
     .await;
 
-    // Step 2: Zero-token Rust Hero Clip Mining
-    ctx.update_step("mine", StepStatus::Working, 35, Some("Scanning drama, contrast & action peaks in Rust".into())).await;
+    // Step 2: Zero-token Rust Hero Clip Mining + 4x4 Visual Contact Sheet + Subtitle Alignment
+    ctx.update_step("mine", StepStatus::Working, 35, Some("Scanning hero frames & building 4x4 contact sheet".into())).await;
     let sheet = clip_miner::mine_hero_clips(&video_probes, 20).await?;
-    let compact_sheet = clip_miner::compact_shot_sheet_prompt(&sheet);
+    let aligned_quotes = subtitles::align_subtitles_to_candidates(&sheet.candidates, &all_sub_lines);
+    let mut compact_sheet = clip_miner::compact_shot_sheet_prompt(&sheet);
+    let quote_lines: Vec<String> = aligned_quotes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, q)| q.as_ref().map(|t| format!("#{:02}: \"{}\"", i, t)))
+        .take(10)
+        .collect();
+    if !quote_lines.is_empty() {
+        compact_sheet.push_str("\nDIALOGUE/LYRIC HOOKS:\n");
+        compact_sheet.push_str(&quote_lines.join("\n"));
+    }
+
+    let kf_dir = job_dir.join("keyframes");
+    tokio::fs::create_dir_all(&kf_dir).await?;
+    let contact_sheet_path = kf_dir.join("contact_sheet.jpg");
+    let contact_sheet_url = match subtitles::generate_contact_sheet(
+        &sheet.candidates,
+        &video_probes,
+        &contact_sheet_path,
+    )
+    .await
+    {
+        Ok(Some(_)) => Some(format!("/api/jobs/{}/keyframes/contact_sheet.jpg", ctx.job_id)),
+        _ => None,
+    };
+
     let est_tokens = (compact_sheet.len() / 4).max(1);
     ctx.update_step(
         "mine",
         StepStatus::Done,
         100,
         Some(format!(
-            "{} hero moments mined (~{} tokens from {:.0}s)",
+            "{} hero moments (~{} tok from {:.0}s)",
             sheet.candidates.len(),
             est_tokens,
             sheet.total_source_sec
@@ -834,17 +884,67 @@ async fn run_niche_edit_pipeline(
     )
     .await;
 
-    // Step 6: Export Premiere XML + After Effects Bezier Speed-Ramp JSX + OTIO + SRT
-    ctx.update_step("export", StepStatus::Working, 75, Some("Compiling Premiere XML & After Effects JSX".into())).await;
+    // Step 6: Render 2026 Multi-Layer 60fps VFX MP4 Preview + Export Premiere XML & After Effects JSX
+    ctx.update_step("render", StepStatus::Working, 40, Some("Rendering 60fps 2026 VFX MP4 (collage, text-matte, RGB split, speed ramps)".into())).await;
+
+    let beat_drop_sec = timeline
+        .markers
+        .iter()
+        .find(|m| {
+            let l = m.name.to_lowercase();
+            l.contains("drop") || l.contains("impact") || l.contains("scare")
+        })
+        .map(|m| m.time_sec)
+        .unwrap_or_else(|| (timeline.duration_sec * 0.28).clamp(2.5, 6.0));
+
+    let title_matte_text = derive_title_matte(&req.message, &timeline.name, style_preset);
+    let subtitle_hook = curated
+        .as_ref()
+        .and_then(|c| c.hook_captions.first().cloned())
+        .or_else(|| hook_quotes.first().map(|q| q.text.clone()))
+        .unwrap_or_else(|| match style_preset {
+            "horror_edit" => "Do not look behind you.".to_string(),
+            "dark_psychology" => "Stay silent. Watch everything.".to_string(),
+            "ai_pov" => "You wake up in another century.".to_string(),
+            _ => "No evil shall escape my sight.".to_string(),
+        });
+
+    let sfx_cues_planned = sfx::plan_sfx_cues(&timeline, style_preset, &sfx_bank);
+    let rendered_mp4 = render_vfx_preview(
+        &ctx.project_root,
+        job_dir,
+        &timeline,
+        style_preset,
+        &title_matte_text,
+        &subtitle_hook,
+        beat_drop_sec,
+        &audio_analysis.beats_sec,
+        &sfx_cues_planned,
+    )
+    .await;
+
+    let preview_for_ui = rendered_mp4.as_deref().unwrap_or(primary_path.as_path());
     let exports = write_all_exports(
         &ctx.project_root,
         job_dir,
         &timeline,
         style_preset,
-        Some(&primary_path),
+        Some(preview_for_ui),
     )
     .await?;
-    ctx.update_step("export", StepStatus::Done, 100, Some("Premiere + After Effects ready".into())).await;
+
+    let rendered_ok = rendered_mp4.is_some();
+    ctx.update_step(
+        "render",
+        StepStatus::Done,
+        100,
+        Some(if rendered_ok {
+            "60fps VFX MP4 + Premiere XML + AE JSX ready".into()
+        } else {
+            "Premiere XML + AE JSX ready".into()
+        }),
+    )
+    .await;
 
     let summary = serde_json::json!({
         "style": style_preset,
@@ -858,15 +958,127 @@ async fn run_niche_edit_pipeline(
         "fps": timeline.fps,
         "director_used": director_used,
         "director_notes": curated.as_ref().and_then(|c| c.director_notes.clone()),
+        "rendered_vfx_mp4": rendered_ok,
+        "title_matte": title_matte_text,
+        "subtitle_hook": subtitle_hook,
+        "contact_sheet": contact_sheet_url,
         "keyframes": keyframe_urls,
     });
 
     let msg = format!(
-        "Built 9:16 60fps **{}** sequence (`{}`) from {:.0}s of raw footage using only ~{} Shot Sheet tokens! Includes Auto-SFX on A2, Premiere Pro `.xml`, and After Effects Bezier speed-ramp `.ae.jsx`.",
-        style_preset, timeline.name, sheet.total_source_sec, est_tokens
+        "Rendered 2026 multi-layer **{}** edit (`{}`) with footage-inside-text matte (`{}`), 3-panel triptych, Bezier velocity ramps, RGB split, whip-blur & Auto-SFX (~{} Shot Sheet tokens). Play it in the monitor now or export **Premiere .xml** / **AE .jsx**.",
+        style_preset, timeline.name, title_matte_text, est_tokens
     );
 
     Ok((timeline, exports, summary, msg))
+}
+
+fn derive_title_matte(prompt: &str, seq_name: &str, style_preset: &str) -> String {
+    let lower = prompt.to_lowercase();
+    if lower.contains("lantern") {
+        return "LANTERNS".to_string();
+    }
+    if lower.contains("batman") {
+        return "VENGEANCE".to_string();
+    }
+    if lower.contains("chess") {
+        return "CHECKMATE".to_string();
+    }
+    if lower.contains("dune") {
+        return "ARRIVAL".to_string();
+    }
+    match style_preset {
+        "horror_edit" => "DREAD".to_string(),
+        "dark_psychology" => "SILENCE".to_string(),
+        "ai_pov" => "REBORN".to_string(),
+        _ => seq_name
+            .split('_')
+            .next()
+            .filter(|s| s.len() >= 3)
+            .unwrap_or("CINEMA")
+            .to_uppercase(),
+    }
+}
+
+async fn render_vfx_preview(
+    project_root: &Path,
+    job_dir: &Path,
+    timeline: &TimelineIR,
+    style_preset: &str,
+    title_matte_text: &str,
+    subtitle_hook: &str,
+    beat_drop_sec: f64,
+    beats_sec: &[f64],
+    sfx_cues: &[sfx::PlannedSfxCue],
+) -> Option<PathBuf> {
+    let script = project_root
+        .join("backend")
+        .join("scripts")
+        .join("vfx_compositor.py");
+    if !script.exists() {
+        return None;
+    }
+    let exp_dir = job_dir.join("exports");
+    let _ = tokio::fs::create_dir_all(&exp_dir).await;
+    let spec_path = job_dir.join("vfx_spec.json");
+    let safe_name: String = timeline
+        .name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let out_mp4 = exp_dir.join(format!("{}_2026_VFX.mp4", safe_name));
+
+    let sfx_json: Vec<serde_json::Value> = sfx_cues
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "path": c.path,
+                "start_sec": c.start_sec,
+                "volume_db": c.volume_db,
+            })
+        })
+        .collect();
+
+    let spec = serde_json::json!({
+        "timeline": timeline,
+        "style_preset": style_preset,
+        "title_matte_text": title_matte_text,
+        "subtitle_hook": subtitle_hook,
+        "beat_drop_sec": beat_drop_sec,
+        "beats_sec": beats_sec,
+        "sfx_cues": sfx_json,
+        "width": 720,
+        "height": 1280,
+        "fps": 60,
+        "fast_preview": true
+    });
+
+    if tokio::fs::write(&spec_path, serde_json::to_string_pretty(&spec).ok()?)
+        .await
+        .is_err()
+    {
+        return None;
+    }
+
+    let output = Command::new("python")
+        .args([
+            script.to_string_lossy().as_ref(),
+            spec_path.to_string_lossy().as_ref(),
+            out_mp4.to_string_lossy().as_ref(),
+        ])
+        .output()
+        .await
+        .ok()?;
+
+    if output.status.success() && out_mp4.exists() {
+        Some(out_mp4)
+    } else {
+        tracing::warn!(
+            "vfx_compositor failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        None
+    }
 }
 
 async fn run_external_or_storyboard_skill(

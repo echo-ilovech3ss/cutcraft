@@ -265,12 +265,12 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#141517] text-[#E8E6E1]">
-      {/* Hidden shared media upload input */}
+      {/* Hidden shared media + subtitle/lyric upload input */}
       <input
         ref={fileInputRef}
         type="file"
         multiple
-        accept="video/*,audio/*,image/*"
+        accept="video/*,audio/*,image/*,.srt,.vtt,.lrc"
         onChange={handleFileInputChange}
         className="hidden"
       />

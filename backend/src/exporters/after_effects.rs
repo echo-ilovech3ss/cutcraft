@@ -309,9 +309,14 @@ pub fn export_after_effects_jsx(
     }
     js.push('\n');
 
-    // ==================== ADJUSTMENT LAYERS (LOOK GRADE + IMPACT SHAKE/FLASH) ====================
+    // ==================== 2026 MULTI-LAYER VFX COMPS ====================
+    let first_drop_sec = find_first_beat_drop_sec(tl, duration);
+    emit_title_luma_matte_reveal(&mut js, tl, comp_name, first_drop_sec, duration, has_dedicated_audio);
+    emit_triptych_split_screen(&mut js, tl, preset, first_drop_sec, duration, has_dedicated_audio);
+
+    // ==================== ADJUSTMENT LAYERS (LOOK GRADE + IMPACT SHAKE/FLASH/RGB/WHIP) ====================
     js.push_str("    // --------------------------------------------------------\n");
-    js.push_str("    // 5. Adjustment Layers (Style Look Grade + Beat-Drop Impact Shake & Flash)\n");
+    js.push_str("    // 5. Adjustment Layers (Style Look Grade + Beat-Drop Impact Shake, Flash, RGB Split & Whip Blur)\n");
     js.push_str("    // --------------------------------------------------------\n");
     emit_look_grade_adjustment_layer(&mut js, preset);
     emit_impact_shake_flash_layer(&mut js, preset, &beat_drop_hits);
@@ -649,6 +654,193 @@ fn emit_look_grade_adjustment_layer(js: &mut String, preset: &str) {
     }
 }
 
+fn find_first_beat_drop_sec(tl: &TimelineIR, comp_duration: f64) -> f64 {
+    let min_drop = (comp_duration * 0.15).max(0.55).min(comp_duration * 0.5);
+    let max_drop = (comp_duration - 0.25).max(min_drop);
+
+    // Prefer an explicit beat_drop / drop marker first
+    for m in &tl.markers {
+        let name_l = m.name.to_ascii_lowercase();
+        let comment_l = m.comment.to_ascii_lowercase();
+        let is_explicit_drop = name_l.contains("beat_drop")
+            || comment_l.contains("beat_drop")
+            || name_l.contains("drop")
+            || comment_l.contains("drop");
+        if is_explicit_drop && m.time_sec >= min_drop && m.time_sec <= max_drop {
+            return m.time_sec;
+        }
+    }
+
+    // Fallback to the 25% mark of the edit
+    (comp_duration * 0.25).clamp(min_drop, max_drop)
+}
+
+fn derive_title_matte_text(tl: &TimelineIR, comp_name: &str) -> String {
+    if let Some(cue) = tl.captions.iter().find(|c| {
+        let t = c.text.trim();
+        let wc = t.split_whitespace().count();
+        !t.is_empty() && wc <= 4 && t.chars().count() <= 20
+    }) {
+        return cue.text.trim().to_ascii_uppercase();
+    }
+
+    let cleaned: String = comp_name
+        .replace("_9x16", "")
+        .replace("_16x9", "")
+        .replace("CutCraft", "")
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let words: Vec<&str> = cleaned.split_whitespace().take(3).collect();
+    let candidate = words.join(" ").to_ascii_uppercase();
+    if candidate.is_empty() {
+        "RISE".to_string()
+    } else {
+        candidate.chars().take(18).collect()
+    }
+}
+
+fn emit_title_luma_matte_reveal(
+    js: &mut String,
+    tl: &TimelineIR,
+    comp_name: &str,
+    first_drop_sec: f64,
+    comp_duration: f64,
+    has_dedicated_audio: bool,
+) {
+    let Some(v1) = tl.video_tracks.first() else {
+        return;
+    };
+    if v1.clips.is_empty() || comp_duration < 1.2 {
+        return;
+    }
+
+    let hero_clip = v1
+        .clips
+        .iter()
+        .find(|c| c.start_sec <= first_drop_sec && c.end_sec > first_drop_sec)
+        .or_else(|| v1.clips.first())
+        .unwrap();
+
+    let reveal_dur = (first_drop_sec * 0.65).clamp(0.75, 1.80).min(first_drop_sec);
+    let reveal_start = (first_drop_sec - reveal_dur).max(0.0);
+    let reveal_end = first_drop_sec.clamp(reveal_start + 0.35, comp_duration);
+    let title_text = derive_title_matte_text(tl, comp_name);
+    let mute_audio = if has_dedicated_audio { "true" } else { "false" };
+
+    js.push_str("    // --------------------------------------------------------\n");
+    js.push_str("    // 4B. Footage-Inside-Text Luma Track Matte Reveal (100% -> 240% Zoom Through)\n");
+    js.push_str("    // --------------------------------------------------------\n");
+    let _ = writeln!(
+        js,
+        "    addTitleLumaMatteReveal(comp, assetsById[\"{aid}\"], \"{title}\", {st:.4}, {en:.4}, {si:.4}, {so:.4}, {mute});\n",
+        aid = escape_js(&hero_clip.asset_id),
+        title = escape_js(&title_text),
+        st = reveal_start,
+        en = reveal_end,
+        si = hero_clip.source_in_sec.max(0.0),
+        so = hero_clip
+            .source_out_sec
+            .max(hero_clip.source_in_sec + (reveal_end - reveal_start)),
+        mute = mute_audio
+    );
+}
+
+fn emit_triptych_split_screen(
+    js: &mut String,
+    tl: &TimelineIR,
+    preset: &str,
+    first_drop_sec: f64,
+    comp_duration: f64,
+    has_dedicated_audio: bool,
+) {
+    if !matches!(preset, "movie_edit" | "reel_recreate") {
+        return;
+    }
+    let Some(v1) = tl.video_tracks.first() else {
+        return;
+    };
+    if v1.clips.len() < 6 {
+        return;
+    }
+
+    // Pick the first 3 post-drop clips (falling back to the last 3 clips if drop is near the end)
+    let start_idx = v1
+        .clips
+        .iter()
+        .position(|c| c.start_sec >= first_drop_sec - 0.05)
+        .unwrap_or(1)
+        .min(v1.clips.len().saturating_sub(3));
+    let trio = &v1.clips[start_idx..start_idx + 3];
+
+    let t_start = trio[0].start_sec.max(0.0);
+    let t_end = trio[2]
+        .end_sec
+        .min(comp_duration)
+        .max(t_start + 0.60)
+        .min(comp_duration);
+    if t_end <= t_start + 0.25 {
+        return;
+    }
+
+    // Collect consecutive beat markers inside [t_start, t_end) for staggered panel landings
+    let mut beat_times: Vec<f64> = tl
+        .markers
+        .iter()
+        .filter(|m| is_beat_or_drop_marker(&m.name, &m.comment, &m.color))
+        .map(|m| m.time_sec)
+        .filter(|&t| t >= t_start - 0.02 && t < t_end - 0.15)
+        .collect();
+    beat_times.sort_by(|a, b| a.total_cmp(b));
+
+    let entry_0 = t_start;
+    let entry_1 = beat_times
+        .iter()
+        .copied()
+        .find(|&t| t >= entry_0 + 0.18)
+        .unwrap_or_else(|| trio[1].start_sec.clamp(entry_0 + 0.18, t_end - 0.25));
+    let entry_2 = beat_times
+        .iter()
+        .copied()
+        .find(|&t| t >= entry_1 + 0.18)
+        .unwrap_or_else(|| trio[2].start_sec.clamp(entry_1 + 0.18, t_end - 0.15));
+
+    let entries = [entry_0, entry_1, entry_2];
+    let panel_names = ["V_Triptych_L", "V_Triptych_C", "V_Triptych_R"];
+    let mute_audio = if has_dedicated_audio { "true" } else { "false" };
+
+    js.push_str("    // --------------------------------------------------------\n");
+    js.push_str("    // 4C. 3-Panel Staggered Split-Screen Triptych (V_Triptych_L/C/R + Mask + Beat Slide-In)\n");
+    js.push_str("    // --------------------------------------------------------\n");
+    for idx in 0..3 {
+        let clip = &trio[idx];
+        let panel_in = entries[idx].clamp(0.0, (t_end - 0.10).max(0.0));
+        let slide_dur = ((t_end - panel_in) * 0.28).clamp(0.10, 0.24);
+        let _ = writeln!(
+            js,
+            "    addTriptychPanelLayer(comp, assetsById[\"{aid}\"], \"{pname}\", {pidx}, {st:.4}, {en:.4}, {si:.4}, {so:.4}, {sd:.4}, {mute});",
+            aid = escape_js(&clip.asset_id),
+            pname = panel_names[idx],
+            pidx = idx,
+            st = panel_in,
+            en = t_end,
+            si = clip.source_in_sec.max(0.0),
+            so = clip
+                .source_out_sec
+                .max(clip.source_in_sec + (t_end - panel_in)),
+            sd = slide_dur,
+            mute = mute_audio
+        );
+    }
+    js.push('\n');
+}
+
 fn emit_impact_shake_flash_layer(js: &mut String, preset: &str, hits: &[f64]) {
     let shake_amp: f64 = match preset {
         "velocity" | "movie_edit" => 36.0,
@@ -661,13 +853,25 @@ fn emit_impact_shake_flash_layer(js: &mut String, preset: &str, hits: &[f64]) {
         "dark_psychology" => 1.35,
         _ => 1.6,
     };
+    let whip_blur_peak: f64 = match preset {
+        "velocity" | "movie_edit" => 44.0,
+        "horror_edit" => 38.0,
+        "dark_psychology" => 24.0,
+        _ => 32.0,
+    };
+    let rgb_shift_px: f64 = match preset {
+        "velocity" | "movie_edit" => 16.0,
+        "horror_edit" => 20.0,
+        "dark_psychology" => 10.0,
+        _ => 12.0,
+    };
     let hits_literal = hits
         .iter()
         .map(|t| format!("{:.4}", t))
         .collect::<Vec<_>>()
         .join(", ");
 
-    js.push_str("    var impactAdj = comp.layers.addSolid([1, 1, 1], \"CutCraft - Impact Shake & Exposure Flash\", comp.width, comp.height, 1.0, comp.duration);\n");
+    js.push_str("    var impactAdj = comp.layers.addSolid([1, 1, 1], \"CutCraft - Impact Shake, Whip Blur & Exposure Flash\", comp.width, comp.height, 1.0, comp.duration);\n");
     js.push_str("    impactAdj.adjustmentLayer = true;\n");
     js.push_str("    impactAdj.label = 1;\n");
     let _ = writeln!(js, "    var impactHits = [{}];", hits_literal);
@@ -714,6 +918,66 @@ fn emit_impact_shake_flash_layer(js: &mut String, preset: &str, hits: &[f64]) {
          \x20     applyEasyEaseAll(expProp, 70);\n\
          \x20   }} catch (e) {{}}",
         peak = flash_peak
+    );
+
+    // Directional Motion Blur Whip (ADBE Directional Blur) snapping on beat-drop hits
+    let _ = writeln!(
+        js,
+        "    try {{\n\
+         \x20     var dirBlur = impactAdj.Effects.addProperty(\"ADBE Directional Blur\");\n\
+         \x20     dirBlur.property(\"ADBE Directional Blur-0001\").setValue(90);\n\
+         \x20     var blurLenProp = dirBlur.property(\"ADBE Directional Blur-0002\");\n\
+         \x20     var whipFrameDur = 1.0 / comp.frameRate;\n\
+         \x20     blurLenProp.setValue(0.0);\n\
+         \x20     for (var bi = 0; bi < impactHits.length; bi++) {{\n\
+         \x20       var bt = impactHits[bi];\n\
+         \x20       var bPre = Math.max(0.0, bt - whipFrameDur);\n\
+         \x20       var bDecay = Math.min(comp.duration, bt + 5.0 * whipFrameDur);\n\
+         \x20       blurLenProp.setValueAtTime(bPre, 0.0);\n\
+         \x20       blurLenProp.setValueAtTime(bt, {whip:.1});\n\
+         \x20       blurLenProp.setValueAtTime(bDecay, 0.0);\n\
+         \x20     }}\n\
+         \x20     applyEasyEaseAll(blurLenProp, 75);\n\
+         \x20   }} catch (e) {{}}",
+        whip = whip_blur_peak
+    );
+
+    // RGB Chromatic Aberration Split (ADBE Shift Channels + ADBE Offset) pulsing on beat hits
+    let _ = writeln!(
+        js,
+        "    try {{\n\
+         \x20     var impactRgbAdj = comp.layers.addSolid([1, 1, 1], \"CutCraft - Impact RGB Split (Chromatic Aberration)\", comp.width, comp.height, 1.0, comp.duration);\n\
+         \x20     impactRgbAdj.adjustmentLayer = true;\n\
+         \x20     impactRgbAdj.blendingMode = BlendingMode.SCREEN;\n\
+         \x20     impactRgbAdj.label = 2;\n\
+         \x20     var shiftCh = impactRgbAdj.Effects.addProperty(\"ADBE Shift Channels\");\n\
+         \x20     shiftCh.property(\"ADBE Shift Channels-0002\").setValue(2);\n\
+         \x20     shiftCh.property(\"ADBE Shift Channels-0003\").setValue(10);\n\
+         \x20     shiftCh.property(\"ADBE Shift Channels-0004\").setValue(10);\n\
+         \x20     var rgbOff = impactRgbAdj.Effects.addProperty(\"ADBE Offset\");\n\
+         \x20     var offProp = rgbOff.property(\"ADBE Offset-0001\");\n\
+         \x20     var rgbOp = impactRgbAdj.property(\"ADBE Transform Group\").property(\"ADBE Opacity\");\n\
+         \x20     var rgbFrameDur = 1.0 / comp.frameRate;\n\
+         \x20     var cx = comp.width * 0.5;\n\
+         \x20     var cy = comp.height * 0.5;\n\
+         \x20     offProp.setValue([cx, cy]);\n\
+         \x20     rgbOp.setValue(0.0);\n\
+         \x20     for (var ri = 0; ri < impactHits.length; ri++) {{\n\
+         \x20       var rt = impactHits[ri];\n\
+         \x20       var rPre = Math.max(0.0, rt - rgbFrameDur);\n\
+         \x20       var rDecay = Math.min(comp.duration, rt + 6.0 * rgbFrameDur);\n\
+         \x20       var dirSign = (ri % 2 === 0) ? 1.0 : -1.0;\n\
+         \x20       offProp.setValueAtTime(rPre, [cx, cy]);\n\
+         \x20       offProp.setValueAtTime(rt, [cx + dirSign * {rgb_px:.1}, cy]);\n\
+         \x20       offProp.setValueAtTime(rDecay, [cx, cy]);\n\
+         \x20       rgbOp.setValueAtTime(rPre, 0.0);\n\
+         \x20       rgbOp.setValueAtTime(rt, 68.0);\n\
+         \x20       rgbOp.setValueAtTime(rDecay, 0.0);\n\
+         \x20     }}\n\
+         \x20     applyEasyEaseAll(offProp, 75);\n\
+         \x20     applyEasyEaseAll(rgbOp, 75);\n\
+         \x20   }} catch (e) {{}}",
+        rgb_px = rgb_shift_px
     );
 }
 
@@ -1051,6 +1315,116 @@ const AE_JS_HELPERS: &str = r#"    // ------------------------------------------
         } catch (eds) {}
       } catch (e) {}
     }
+
+    // 2026 VFX: Footage-Inside-Text Luma Track Matte Reveal (AE 2023+ setTrackMatte + legacy fallback)
+    function addTitleLumaMatteReveal(comp, footage, titleStr, startSec, endSec, srcInSec, srcOutSec, muteAudio) {
+      try {
+        var fillLayer = placeVideoLayer(comp, footage, "V_TitleMatte_Fill", startSec, endSec, srcInSec, srcOutSec, 1.0, muteAudio);
+        if (!fillLayer) { return; }
+        fillLayer.label = 10;
+
+        // Scale footage fill 100% -> 240% Easy-Ease so footage zooms through into the beat drop
+        var baseScale = getLayerBaseScale(fillLayer);
+        var fillScaleProp = fillLayer.property("ADBE Transform Group").property("ADBE Scale");
+        fillScaleProp.setValueAtTime(startSec, [baseScale, baseScale]);
+        fillScaleProp.setValueAtTime(endSec, [baseScale * 2.4, baseScale * 2.4]);
+        applyEasyEaseAll(fillScaleProp, 80);
+
+        // Giant bold Title Matte text layer directly above fillLayer
+        var matteLayer = comp.layers.addText(titleStr);
+        matteLayer.name = "V_TitleMatte_Text";
+        matteLayer.inPoint = startSec;
+        matteLayer.outPoint = Math.min(comp.duration, endSec);
+        matteLayer.motionBlur = true;
+        matteLayer.label = 11;
+
+        var srcText = matteLayer.property("ADBE Text Properties").property("ADBE Text Document");
+        var doc = srcText.value;
+        doc.fontSize = Math.max(72, Math.round(comp.width * 0.165));
+        doc.fillColor = [1.0, 1.0, 1.0];
+        doc.applyFill = true;
+        doc.applyStroke = false;
+        doc.justification = ParagraphJustification.CENTER_JUSTIFY;
+        try { doc.font = "Montserrat-Black"; } catch (ef1) {
+          try { doc.font = "Impact"; } catch (ef2) {
+            try { doc.font = "Arial-BoldMT"; } catch (ef3) {}
+          }
+        }
+        srcText.setValue(doc);
+
+        try {
+          var rect = matteLayer.sourceRectAtTime(startSec + 0.05, false);
+          matteLayer.property("ADBE Transform Group").property("ADBE Anchor Point").setValue([
+            rect.left + rect.width * 0.5,
+            rect.top + rect.height * 0.5
+          ]);
+        } catch (er) {}
+        matteLayer.property("ADBE Transform Group").property("ADBE Position").setValue([
+          comp.width * 0.5,
+          comp.height * 0.5
+        ]);
+
+        // Zoom title matte 100% -> 240% Easy-Ease into the beat drop
+        var matteScaleProp = matteLayer.property("ADBE Transform Group").property("ADBE Scale");
+        matteScaleProp.setValueAtTime(startSec, [100, 100]);
+        matteScaleProp.setValueAtTime(endSec, [240, 240]);
+        applyEasyEaseAll(matteScaleProp, 80);
+
+        // Pair Luma Track Matte (AE 2023+ setTrackMatte API with CC 2018-2022 trackMatteType fallback)
+        try {
+          if (typeof fillLayer.setTrackMatte === "function") {
+            fillLayer.setTrackMatte(matteLayer, TrackMatteType.LUMA);
+          } else {
+            fillLayer.trackMatteType = TrackMatteType.LUMA;
+            matteLayer.enabled = false;
+          }
+        } catch (em) {}
+      } catch (e) {}
+    }
+
+    // 2026 VFX: 3-Panel Staggered Split-Screen Triptych Layer with ADBE Mask Atom & Beat Slide-In
+    function addTriptychPanelLayer(comp, footage, layerName, panelIndex, startSec, endSec, srcInSec, srcOutSec, slideDur, muteAudio) {
+      try {
+        var lyr = placeVideoLayer(comp, footage, layerName, startSec, endSec, srcInSec, srcOutSec, 1.0, muteAudio);
+        if (!lyr) { return; }
+        lyr.label = 13;
+
+        var baseScale = getLayerBaseScale(lyr);
+        var scaleFactor = Math.max(0.01, baseScale / 100.0);
+        var lw = (lyr.source && lyr.source.width > 0) ? lyr.source.width : comp.width;
+        var lh = (lyr.source && lyr.source.height > 0) ? lyr.source.height : comp.height;
+
+        // Compute rectangular 1/3 vertical strip mask in layer source coordinates
+        var stripW = comp.width / 3.0;
+        var cx0 = panelIndex * stripW;
+        var cx1 = (panelIndex + 1) * stripW;
+        var lx0 = lw * 0.5 + (cx0 - comp.width * 0.5) / scaleFactor;
+        var lx1 = lw * 0.5 + (cx1 - comp.width * 0.5) / scaleFactor;
+
+        try {
+          var masks = lyr.property("ADBE Mask Parade");
+          var mask = masks.addProperty("ADBE Mask Atom");
+          mask.name = "StripMask_" + panelIndex;
+          var shape = new Shape();
+          shape.vertices = [[lx0, 0], [lx1, 0], [lx1, lh], [lx0, lh]];
+          shape.inTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
+          shape.outTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
+          shape.closed = true;
+          mask.property("ADBE Mask Shape").setValue(shape);
+          mask.maskMode = MaskMode.ADD;
+        } catch (em) {}
+
+        // Staggered vertical slide-in Y keyframes on consecutive beats (L: up, C: down, R: up)
+        var startY = (panelIndex === 1) ? (-comp.height * 0.5) : (comp.height * 1.5);
+        var restX = comp.width * 0.5;
+        var restY = comp.height * 0.5;
+        var landT = Math.min(endSec, startSec + Math.max(0.08, slideDur));
+        var posProp = lyr.property("ADBE Transform Group").property("ADBE Position");
+        posProp.setValueAtTime(startSec, [restX, startY]);
+        posProp.setValueAtTime(landT, [restX, restY]);
+        applyEasyEaseAll(posProp, 82);
+      } catch (e) {}
+    }
 "#;
 
 #[cfg(test)]
@@ -1313,5 +1687,94 @@ mod tests {
         // Should reference assetsById from the existing A2 track and NOT emit duplicate sfxByKey layers
         assert!(jsx.contains("assetsById[\"sfx-bass-drop\"]"));
         assert!(!jsx.contains("placeAudioLayer(comp, sfxByKey["));
+    }
+
+    #[test]
+    fn exports_2026_multi_layer_vfx_track_matte_triptych_rgb_split_and_whip_blur() {
+        let mut tl = make_test_timeline();
+        tl.duration_sec = 10.0;
+        tl.markers = vec![
+            TimelineMarker {
+                name: "beat_drop".to_string(),
+                comment: "Main beat drop".to_string(),
+                time_sec: 2.5,
+                color: "magenta".to_string(),
+            },
+            TimelineMarker {
+                name: "Beat 2".to_string(),
+                comment: "Onset @ 3.5s".to_string(),
+                time_sec: 3.5,
+                color: "green".to_string(),
+            },
+            TimelineMarker {
+                name: "Beat 3".to_string(),
+                comment: "Onset @ 4.5s".to_string(),
+                time_sec: 4.5,
+                color: "green".to_string(),
+            },
+        ];
+
+        // 7 clips on V1 so >= 6 triggers 3-Panel Staggered Split-Screen Triptych
+        let clip_spans = [
+            (0.0, 1.2),
+            (1.2, 2.5),
+            (2.5, 3.5),
+            (3.5, 4.5),
+            (4.5, 5.8),
+            (5.8, 7.6),
+            (7.6, 10.0),
+        ];
+        tl.video_tracks[0].clips = clip_spans
+            .iter()
+            .enumerate()
+            .map(|(i, &(st, en))| ClipItem {
+                id: format!("v1-{}", i + 1),
+                name: format!("Hero_Shot_{:02}", i + 1),
+                asset_id: "asset-1".to_string(),
+                start_sec: st,
+                end_sec: en,
+                source_in_sec: (i as f64) * 1.1,
+                source_out_sec: (i as f64) * 1.1 + (en - st),
+                speed: 1.0,
+                motion: None,
+                opacity: Some(100.0),
+                volume_db: None,
+                label: Some("Mango".to_string()),
+                notes: Some("high_energy".to_string()),
+                linked_clip_id: None,
+            })
+            .collect();
+
+        let jsx = export_after_effects_jsx(&tl, "movie_edit", &mock_sfx_bank());
+
+        // 1. Footage-Inside-Text Luma Track Matte Reveal (AE 2023+ setTrackMatte + fallback + 100->240 zoom)
+        assert!(jsx.contains("addTitleLumaMatteReveal(comp,"));
+        assert!(jsx.contains("TrackMatteType.LUMA"));
+        assert!(jsx.contains("setTrackMatte"));
+        assert!(jsx.contains("V_TitleMatte_Fill"));
+        assert!(jsx.contains("V_TitleMatte_Text"));
+        assert!(jsx.contains("[240, 240]"));
+        assert!(jsx.contains("baseScale * 2.4"));
+
+        // 2. 3-Panel Staggered Split-Screen Triptych on first 3 post-drop clips
+        assert!(jsx.contains("V_Triptych_L"));
+        assert!(jsx.contains("V_Triptych_C"));
+        assert!(jsx.contains("V_Triptych_R"));
+        assert!(jsx.contains("ADBE Mask Atom"));
+        assert!(jsx.contains("MaskMode.ADD"));
+
+        // 3. RGB Chromatic Aberration Split + Directional Motion Blur Whip on Impact Layer
+        assert!(jsx.contains("ADBE Shift Channels"));
+        assert!(jsx.contains("ADBE Offset"));
+        assert!(jsx.contains("BlendingMode.SCREEN"));
+        assert!(jsx.contains("ADBE Directional Blur"));
+
+        // Preset gating: horror_edit must NOT emit Triptych panel calls
+        let horror_jsx = export_after_effects_jsx(&tl, "horror_edit", &mock_sfx_bank());
+        assert!(!horror_jsx.contains("\"V_Triptych_L\""));
+
+        // Strict ES3 compliance
+        assert!(!jsx.contains("\n    const "));
+        assert!(!jsx.contains("\n    let "));
     }
 }
