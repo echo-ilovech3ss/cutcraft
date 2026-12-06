@@ -1,3 +1,4 @@
+pub mod after_effects;
 pub mod extendscript;
 pub mod fcp7_xml;
 pub mod otio;

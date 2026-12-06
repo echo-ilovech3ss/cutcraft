@@ -148,46 +148,49 @@ export function ProgramMonitor({
               <button
                 onClick={() =>
                   onQuickStart(
-                    '/reel-recreate',
-                    'Recreate pacing, cuts, and motion from this reel: '
+                    '/movie-edit',
+                    'Build a viral 9:16 Lanterns / cinema hype edit with Bezier speed ramps and beat-drop flashes from my footage: '
                   )
                 }
                 className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
               >
                 <div className="flex items-center justify-between mb-1">
                   <Film className="w-3.5 h-3.5 text-[#E5A00D]" />
-                  <span className="font-mono text-[10px] text-[#93979F]">/reel-recreate</span>
+                  <span className="font-mono text-[10px] text-[#93979F]">/movie-edit</span>
                 </div>
-                <p className="text-xs font-medium text-[#E8E6E1]">Recreate reference reel</p>
-              </button>
-
-              <button
-                onClick={() =>
-                  onQuickStart('/smart-clean', 'Remove silences and tighten jump cuts')
-                }
-                className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <Scissors className="w-3.5 h-3.5 text-[#93979F]" />
-                  <span className="font-mono text-[10px] text-[#93979F]">/smart-clean</span>
-                </div>
-                <p className="text-xs font-medium text-[#E8E6E1]">Cut dead air & silences</p>
+                <p className="text-xs font-medium text-[#E8E6E1]">Movie / Lanterns edit</p>
               </button>
 
               <button
                 onClick={() =>
                   onQuickStart(
-                    '/craftee-flims',
-                    'Wide Roblox city intro. Shocked reaction face zoom. Chaotic chase. Freeze-frame payoff.'
+                    '/horror-edit',
+                    'Cut a tense dark horror edit with dread buildup, sting hits, shake, and cold contrast: '
+                  )
+                }
+                className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <Scissors className="w-3.5 h-3.5 text-[#93979F]" />
+                  <span className="font-mono text-[10px] text-[#93979F]">/horror-edit</span>
+                </div>
+                <p className="text-xs font-medium text-[#E8E6E1]">Horror cinema edit</p>
+              </button>
+
+              <button
+                onClick={() =>
+                  onQuickStart(
+                    '/dark-psychology',
+                    'Assemble a dark psychology short with 1.8s visual resets, slow creeping zooms, and punchy hook captions: '
                   )
                 }
                 className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
               >
                 <div className="flex items-center justify-between mb-1">
                   <Layers className="w-3.5 h-3.5 text-[#93979F]" />
-                  <span className="font-mono text-[10px] text-[#93979F]">/craftee-flims</span>
+                  <span className="font-mono text-[10px] text-[#93979F]">/dark-psychology</span>
                 </div>
-                <p className="text-xs font-medium text-[#E8E6E1]">Craftee Flims storyboard</p>
+                <p className="text-xs font-medium text-[#E8E6E1]">Dark psychology short</p>
               </button>
             </div>
           </div>
@@ -366,10 +369,22 @@ export function ProgramMonitor({
               <a
                 href={api.downloadUrl(activeJob.id, 'premiere_xml')}
                 download
+                title="Adobe Premiere Pro FCP7 XML (includes A2 Auto-SFX)"
                 className="h-7 px-2.5 rounded-[3px] bg-[#22252A] hover:bg-[#2C3037] border border-[#32363D] text-xs text-[#E8E6E1] flex items-center gap-1 shrink-0"
               >
                 <Download className="w-3 h-3 text-[#93979F]" />
-                <span>.xml</span>
+                <span>Premiere .xml</span>
+              </a>
+            )}
+            {activeJob.exports.after_effects_jsx && (
+              <a
+                href={api.downloadUrl(activeJob.id, 'after_effects_jsx')}
+                download
+                title="Adobe After Effects ExtendScript with Bezier speed ramps, shake, flash, grade & SFX"
+                className="h-7 px-2.5 rounded-[3px] bg-[#22252A] hover:bg-[#2C3037] border border-[#E5A00D]/40 text-xs text-[#F3D082] flex items-center gap-1 shrink-0"
+              >
+                <Download className="w-3 h-3 text-[#E5A00D]" />
+                <span>AE .jsx</span>
               </a>
             )}
             {activeJob.exports.captions_srt && (

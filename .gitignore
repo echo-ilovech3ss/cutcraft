@@ -8,6 +8,8 @@
 /data/jobs/
 /data/uploads/
 /data/exports/
+/data/research/
+/assets/sfx/*.wav
 reel.mp4
 reel.info.json
 *.mp4

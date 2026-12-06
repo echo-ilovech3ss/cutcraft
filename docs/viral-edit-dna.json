@@ -1,0 +1,1922 @@
+{
+  "schema_version": "1.0",
+  "generated_for": "CutCraft",
+  "verification_criteria": {
+    "vertical_9_16_strict": "height > width and height/width >= 1.5 (verified via ffprobe)",
+    "duration_sec_bounds": "10s - 45s (strictly <= 50s)",
+    "minimum_views": 50000,
+    "visual_keyframe_verified": true,
+    "analysis_stack": [
+      "yt-dlp",
+      "ffprobe",
+      "librosa",
+      "opencv-python"
+    ]
+  },
+  "dataset_summary": {
+    "total_verified_edits": 16,
+    "genres_covered": 4,
+    "total_combined_views": 73254099,
+    "view_range": [
+      189670,
+      25801716
+    ],
+    "duration_range_sec": [
+      9.89,
+      41.1
+    ]
+  },
+  "top_4_benchmarks": {
+    "movie_tv_edit": {
+      "id": "dxhEtqA9QbU",
+      "url": "https://www.youtube.com/shorts/dxhEtqA9QbU",
+      "title": "Hal Jordan’s Crazy Test Nearly Got John Stewart Killed #HalJordan #JohnStewart #GreenLantern #Shorts",
+      "views": 484249,
+      "duration_sec": 18.18,
+      "resolution": "1080x1920",
+      "fps": 60.0
+    },
+    "horror_edit": {
+      "id": "w0n-F09EptU",
+      "url": "https://www.youtube.com/shorts/w0n-F09EptU",
+      "title": "Leatherface Edit | The Texas Chainsaw Massacre 1974 #texaschainsawmassacre #leatherface #horroredits",
+      "views": 1489508,
+      "duration_sec": 10.47,
+      "resolution": "720x1280",
+      "fps": 30.0
+    },
+    "dark_psychology": {
+      "id": "B1bG2-_UwEM",
+      "url": "https://www.youtube.com/shorts/B1bG2-_UwEM",
+      "title": "Stay Silent and Become Dangerous👿|| #shorts #powerofsilence #motivation #selfimprovement #psychology",
+      "views": 1867227,
+      "duration_sec": 17.88,
+      "resolution": "1080x1920",
+      "fps": 30.0
+    },
+    "velocity_speed_ramp": {
+      "id": "DgVPYmI9omA",
+      "url": "https://www.youtube.com/shorts/DgVPYmI9omA",
+      "title": "He Was Never Human 🥶😱#shortsX#edit",
+      "views": 22688365,
+      "duration_sec": 21.62,
+      "resolution": "1080x1920",
+      "fps": 60.0
+    }
+  },
+  "genre_dna": {
+    "movie_tv_edit": {
+      "display_name": "Movie / TV Show Edits",
+      "description": "Vertical 9:16 cinema, superhero, and prestige TV edits (HBO Lanterns, Peaky Blinders/Oppenheimer, Wonder Woman, Gods of Egypt).",
+      "sample_count": 4,
+      "total_views": 6881748,
+      "median_views": 1507022,
+      "top_benchmark_url": "https://www.youtube.com/shorts/dxhEtqA9QbU",
+      "top_benchmark_id": "dxhEtqA9QbU",
+      "top_benchmark_title": "Hal Jordan’s Crazy Test Nearly Got John Stewart Killed #HalJordan #JohnStewart #GreenLantern #Shorts",
+      "quantitative_dna": {
+        "duration_sec": {
+          "median": 25.87,
+          "min": 18.18,
+          "max": 33.13
+        },
+        "fps_60_share_pct": 50.0,
+        "bpm": {
+          "median": 117.65,
+          "mean": 118.67,
+          "range": [
+            103.4,
+            136.0
+          ]
+        },
+        "beat_drop_position_pct": {
+          "median": 38.05,
+          "range": [
+            10.9,
+            57.6
+          ]
+        },
+        "drop_energy_ratio_median": 1.18,
+        "bass_drop_ratio_median": 1.46,
+        "total_cuts_median": 15.5,
+        "cuts_per_sec_median": 0.63,
+        "overall_asl_sec_median": 1.52,
+        "asl_before_drop_sec_median": 1.5,
+        "asl_after_drop_sec_median": 1.38,
+        "pacing_acceleration_ratio_median": 1.07,
+        "beat_sync_pct_median": 48.1,
+        "onset_sync_pct_median": 53.1,
+        "flash_spikes_per_video": {
+          "median": 2.0,
+          "mean": 2.5,
+          "max": 4
+        },
+        "flash_on_cut_median": 2.0,
+        "black_dips_median": 0.0,
+        "brightness_luma_0_255": {
+          "median": 74.1,
+          "mean": 85.17,
+          "range": [
+            61.6,
+            130.9
+          ]
+        },
+        "contrast_std_median": 65.9,
+        "saturation_median": 64.75,
+        "vignette_corner_center_ratio_median": 0.35,
+        "letterbox_usage_pct_median": 0.0,
+        "motion_before_drop_median": 7.52,
+        "motion_after_drop_median": 6.1,
+        "motion_drop_ratio_median": 1.06,
+        "speed_ramp_index_p90_p10_median": 44.39
+      }
+    },
+    "horror_edit": {
+      "display_name": "Horror Edits",
+      "description": "Vertical 9:16 viral horror cinema, slasher, and jump-scare beat-drop edits (Texas Chainsaw Massacre, The Conjuring, IT/Pennywise).",
+      "sample_count": 4,
+      "total_views": 7541160,
+      "median_views": 1013947,
+      "top_benchmark_url": "https://www.youtube.com/shorts/w0n-F09EptU",
+      "top_benchmark_id": "w0n-F09EptU",
+      "top_benchmark_title": "Leatherface Edit | The Texas Chainsaw Massacre 1974 #texaschainsawmassacre #leatherface #horroredits",
+      "quantitative_dna": {
+        "duration_sec": {
+          "median": 16.71,
+          "min": 10.47,
+          "max": 41.1
+        },
+        "fps_60_share_pct": 50.0,
+        "bpm": {
+          "median": 117.5,
+          "mean": 129.9,
+          "range": [
+            112.3,
+            172.3
+          ]
+        },
+        "beat_drop_position_pct": {
+          "median": 47.9,
+          "range": [
+            12.3,
+            79.1
+          ]
+        },
+        "drop_energy_ratio_median": 2.71,
+        "bass_drop_ratio_median": 4.21,
+        "total_cuts_median": 12.5,
+        "cuts_per_sec_median": 0.83,
+        "overall_asl_sec_median": 1.19,
+        "asl_before_drop_sec_median": 2.12,
+        "asl_after_drop_sec_median": 0.82,
+        "pacing_acceleration_ratio_median": 1.61,
+        "beat_sync_pct_median": 43.95,
+        "onset_sync_pct_median": 34.1,
+        "flash_spikes_per_video": {
+          "median": 1.0,
+          "mean": 1.75,
+          "max": 5
+        },
+        "flash_on_cut_median": 1.0,
+        "black_dips_median": 0.0,
+        "brightness_luma_0_255": {
+          "median": 33.4,
+          "mean": 38.67,
+          "range": [
+            29.9,
+            58.0
+          ]
+        },
+        "contrast_std_median": 42.55,
+        "saturation_median": 51.45,
+        "vignette_corner_center_ratio_median": 0.0,
+        "letterbox_usage_pct_median": 94.45,
+        "motion_before_drop_median": 2.58,
+        "motion_after_drop_median": 3.72,
+        "motion_drop_ratio_median": 1.23,
+        "speed_ramp_index_p90_p10_median": 17.68
+      }
+    },
+    "dark_psychology": {
+      "display_name": "Dark Psychology / Stoicism / Deep Quotes",
+      "description": "Vertical 9:16 faceless dark aesthetic shorts covering dark psychology, stoicism, mindset, and power dynamics.",
+      "sample_count": 4,
+      "total_views": 28072130,
+      "median_views": 1040372,
+      "top_benchmark_url": "https://www.youtube.com/shorts/B1bG2-_UwEM",
+      "top_benchmark_id": "B1bG2-_UwEM",
+      "top_benchmark_title": "Stay Silent and Become Dangerous👿|| #shorts #powerofsilence #motivation #selfimprovement #psychology",
+      "quantitative_dna": {
+        "duration_sec": {
+          "median": 26.3,
+          "min": 17.88,
+          "max": 40.29
+        },
+        "fps_60_share_pct": 25.0,
+        "bpm": {
+          "median": 112.6,
+          "mean": 114.45,
+          "range": [
+            103.4,
+            129.2
+          ]
+        },
+        "beat_drop_position_pct": {
+          "median": 33.4,
+          "range": [
+            11.1,
+            54.8
+          ]
+        },
+        "drop_energy_ratio_median": 1.05,
+        "bass_drop_ratio_median": 1.6,
+        "total_cuts_median": 16.0,
+        "cuts_per_sec_median": 0.53,
+        "overall_asl_sec_median": 1.81,
+        "asl_before_drop_sec_median": 1.58,
+        "asl_after_drop_sec_median": 1.66,
+        "pacing_acceleration_ratio_median": 0.83,
+        "beat_sync_pct_median": 43.55,
+        "onset_sync_pct_median": 73.9,
+        "flash_spikes_per_video": {
+          "median": 4.0,
+          "mean": 5.25,
+          "max": 12
+        },
+        "flash_on_cut_median": 4.0,
+        "black_dips_median": 4.0,
+        "brightness_luma_0_255": {
+          "median": 54.9,
+          "mean": 53.88,
+          "range": [
+            43.5,
+            62.2
+          ]
+        },
+        "contrast_std_median": 62.7,
+        "saturation_median": 89.7,
+        "vignette_corner_center_ratio_median": 0.02,
+        "letterbox_usage_pct_median": 92.65,
+        "motion_before_drop_median": 2.87,
+        "motion_after_drop_median": 3.82,
+        "motion_drop_ratio_median": 1.61,
+        "speed_ramp_index_p90_p10_median": 19.57
+      }
+    },
+    "velocity_speed_ramp": {
+      "display_name": "High-Energy Velocity / Speed-Ramp Edits",
+      "description": "Vertical 9:16 60fps phonk, automotive, and cinema velocity edits with optical-flow slow-mo holds, whip transitions, and hard beat drops.",
+      "sample_count": 4,
+      "total_views": 30759061,
+      "median_views": 3850979,
+      "top_benchmark_url": "https://www.youtube.com/shorts/DgVPYmI9omA",
+      "top_benchmark_id": "DgVPYmI9omA",
+      "top_benchmark_title": "He Was Never Human 🥶😱#shortsX#edit",
+      "quantitative_dna": {
+        "duration_sec": {
+          "median": 17.76,
+          "min": 9.89,
+          "max": 33.44
+        },
+        "fps_60_share_pct": 50.0,
+        "bpm": {
+          "median": 126.1,
+          "mean": 131.97,
+          "range": [
+            103.4,
+            172.3
+          ]
+        },
+        "beat_drop_position_pct": {
+          "median": 67.75,
+          "range": [
+            18.3,
+            78.8
+          ]
+        },
+        "drop_energy_ratio_median": 2.15,
+        "bass_drop_ratio_median": 9.15,
+        "total_cuts_median": 13.0,
+        "cuts_per_sec_median": 0.64,
+        "overall_asl_sec_median": 1.5,
+        "asl_before_drop_sec_median": 2.0,
+        "asl_after_drop_sec_median": 1.27,
+        "pacing_acceleration_ratio_median": 1.16,
+        "beat_sync_pct_median": 27.35,
+        "onset_sync_pct_median": 56.25,
+        "flash_spikes_per_video": {
+          "median": 1.0,
+          "mean": 1.0,
+          "max": 2
+        },
+        "flash_on_cut_median": 1.0,
+        "black_dips_median": 0.0,
+        "brightness_luma_0_255": {
+          "median": 66.25,
+          "mean": 66.92,
+          "range": [
+            38.6,
+            96.6
+          ]
+        },
+        "contrast_std_median": 59.35,
+        "saturation_median": 64.65,
+        "vignette_corner_center_ratio_median": 0.39,
+        "letterbox_usage_pct_median": 70.0,
+        "motion_before_drop_median": 4.15,
+        "motion_after_drop_median": 4.27,
+        "motion_drop_ratio_median": 1.7,
+        "speed_ramp_index_p90_p10_median": 19.7
+      }
+    }
+  },
+  "cutcraft_preset_specs": {
+    "movie_tv_edit": {
+      "target_fps": 60,
+      "target_duration_sec": [
+        18,
+        32
+      ],
+      "framing": "16:9 cinema source centered in 9:16 with 20% top/bottom pure-black letterbox bars",
+      "pacing": {
+        "pre_drop_asl_sec": [
+          1.1,
+          2.0
+        ],
+        "post_drop_asl_sec": [
+          0.9,
+          1.5
+        ],
+        "beat_snap_ms": 80
+      },
+      "transitions": [
+        "hard_cut_on_beat",
+        "vertical_directional_motion_blur_whip",
+        "exposure_white_flash_on_drop"
+      ],
+      "flash_policy": {
+        "count": "2-4 flashes",
+        "placement": "beat drop + climax impact cuts",
+        "luma_delta": "+45 to +70, 2-3 frames"
+      },
+      "color_grade": {
+        "target_luma": "60-85 (moody_dim)",
+        "contrast_boost": "+18%",
+        "saturation": "-10% to +5% (filmic teal/amber)"
+      },
+      "typography": "Top-bar persistent hook line above upper crop edge + optional lower-third stylized character/dialogue tag"
+    },
+    "horror_edit": {
+      "target_fps": 60,
+      "target_duration_sec": [
+        10,
+        22
+      ],
+      "framing": "Heavy black cinema letterbox (18-24% top/bottom) + dark edge vignette (corner/center ratio <= 0.35)",
+      "pacing": {
+        "pre_drop_asl_sec": [
+          1.7,
+          3.2
+        ],
+        "post_drop_asl_sec": [
+          0.55,
+          1.0
+        ],
+        "acceleration_target": "2.0x-3.9x faster after drop"
+      },
+      "transitions": [
+        "hard_cut_on_beat",
+        "white_strobe_flash_on_cut",
+        "vertical_blur_whip",
+        "micro_shake_on_impact"
+      ],
+      "flash_policy": {
+        "count": "1-5 hard white flashes",
+        "placement": "synced to beat-drop cuts & jump-scare peaks",
+        "luma_delta": "+50 to +90, 1-2 frames"
+      },
+      "color_grade": {
+        "target_luma": "28-45 (deep_dark)",
+        "crushed_blacks": true,
+        "saturation": "low desaturated cold teal/rust"
+      },
+      "typography": "Minimal or zero text; optional tiny top-bar emoji anchor or subtle low-opacity watermark"
+    },
+    "dark_psychology": {
+      "target_fps": 30,
+      "target_duration_sec": [
+        18,
+        35
+      ],
+      "framing": "Pure jet-black 9:16 canvas with centered 4:3/1:1 rounded-corner or letterboxed heavily vignetted visual window",
+      "pacing": {
+        "pre_drop_asl_sec": [
+          1.5,
+          2.5
+        ],
+        "post_drop_asl_sec": [
+          1.0,
+          1.8
+        ],
+        "steady_hypnotic_cadence": true
+      },
+      "transitions": [
+        "subtle_flash_or_dip_to_black",
+        "slow_push_in_ken_burns",
+        "b_and_w_or_crimson_grade_shift_on_drop"
+      ],
+      "flash_policy": {
+        "count": "2-10 subtle exposure pulses",
+        "placement": "on statement reveals & scene shifts",
+        "luma_delta": "+40"
+      },
+      "color_grade": {
+        "target_luma": "42-62 (dark)",
+        "vignette": "heavy radial vignette",
+        "monochrome_drop_option": true
+      },
+      "typography": "Persistent top serif/sans title with WHITE + BLOOD-RED power word; lower kinetic captions with red keyword highlights"
+    },
+    "velocity_speed_ramp": {
+      "target_fps": 60,
+      "target_duration_sec": [
+        10,
+        22
+      ],
+      "framing": "Full-bleed 9:16 (for POV/car speed) OR 20% cinema letterbox (for film/anime velocity)",
+      "pacing": {
+        "pre_drop_asl_sec": [
+          2.5,
+          4.0
+        ],
+        "post_drop_asl_sec": [
+          0.55,
+          1.35
+        ],
+        "acceleration_target": "1.8x-3.0x faster after drop"
+      },
+      "speed_ramp_curve": "0.35x-0.5x optical-flow slow-mo hold -> 2.5x-4.0x snap burst into beat hit -> 0.5x smooth catch",
+      "transitions": [
+        "directional_whip_blur",
+        "exposure_flash_on_drop",
+        "bass_zoom_pump"
+      ],
+      "flash_policy": {
+        "count": "1-3 precision flashes",
+        "placement": "exact beat-drop transition & major bass hits"
+      },
+      "color_grade": {
+        "target_luma": "38-80 (dark to moody)",
+        "high_contrast_clarity": true,
+        "specular_headlight_glow": true
+      },
+      "typography": "No captions cluttering center; tiny translucent bottom watermark only"
+    }
+  },
+  "videos": [
+    {
+      "id": "dxhEtqA9QbU",
+      "genre": "movie_tv_edit",
+      "benchmark_rank": 1,
+      "url": "https://www.youtube.com/shorts/dxhEtqA9QbU",
+      "title": "Hal Jordan’s Crazy Test Nearly Got John Stewart Killed #HalJordan #JohnStewart #GreenLantern #Shorts",
+      "channel": "pw",
+      "view_count": 484249,
+      "like_count": 0,
+      "upload_date": "20261016",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 60.0,
+        "duration_sec": 18.18,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 2495.1,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 112.3,
+        "beat_count": 34,
+        "beat_drop_sec": 5.34,
+        "drop_energy_ratio": 1.03,
+        "bass_drop_ratio": 1.01,
+        "has_clear_beat_drop": false,
+        "mean_rms_db": -9.6,
+        "peak_rms_db": -6.0,
+        "dynamic_range_db": 5.5
+      },
+      "visual": {
+        "total_cuts": 13,
+        "cuts_per_sec": 0.72,
+        "overall_asl_sec": 1.29,
+        "cuts_before_drop": 4,
+        "asl_before_drop_sec": 1.07,
+        "cuts_after_drop": 9,
+        "asl_after_drop_sec": 1.28,
+        "pacing_acceleration_ratio": 0.84,
+        "beat_sync_pct": 46.2,
+        "onset_sync_pct": 46.2,
+        "flash_spike_count": 2,
+        "flash_on_cut_count": 2,
+        "black_dip_count": 0,
+        "avg_brightness": 76.3,
+        "avg_contrast_std": 77.4,
+        "avg_saturation": 58.7,
+        "brightness_mood": "moody_dim",
+        "vignette_corner_center_ratio": 0.18,
+        "letterbox_pct": 0.0,
+        "motion_before_drop": 2.12,
+        "motion_after_drop": 2.56,
+        "motion_drop_ratio": 1.21,
+        "motion_p10": 0.0,
+        "motion_p50": 0.13,
+        "motion_p90": 7.81,
+        "speed_ramp_index": 26.03,
+        "cut_timestamps_sample": [
+          2.33,
+          2.78,
+          3.42,
+          5.25,
+          5.4,
+          6.68,
+          7.52,
+          8.35,
+          9.85,
+          10.1,
+          11.13,
+          15.22,
+          17.62
+        ],
+        "flash_timestamps_sample": [
+          5.4,
+          9.85
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\movie_tv_edit_dxhEtqA9QbU_sheet.jpg",
+      "visual_observations": [
+        "Authentic HBO Lanterns (Hal Jordan & John Stewart cliff-test scene) 60fps vertical edit.",
+        "Heavy top/bottom black cinema bars (~22% each) framing 16:9 widescreen footage cleanly in 9:16.",
+        "Top-bar persistent hook header ('He had seconds to survive') with pastel-iridescent gradient fill right above the upper crop edge.",
+        "Hard white-out exposure flash at t=5.4s synced directly to the beat drop (5.34s) as the car launches off the cliff."
+      ]
+    },
+    {
+      "id": "Bmn_Qm1OR_s",
+      "genre": "movie_tv_edit",
+      "benchmark_rank": 2,
+      "url": "https://www.youtube.com/shorts/Bmn_Qm1OR_s",
+      "title": "Actors In Their Most Iconic Roles 🔥🎬 PART-3 #shorts",
+      "channel": "StarVault",
+      "view_count": 3383455,
+      "like_count": 45900,
+      "upload_date": "20260714",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 60.0,
+        "duration_sec": 24.78,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 2096.2,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 136.0,
+        "beat_count": 54,
+        "beat_drop_sec": 2.69,
+        "drop_energy_ratio": 2.2,
+        "bass_drop_ratio": 9.68,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -16.5,
+        "peak_rms_db": -8.2,
+        "dynamic_range_db": 14.3
+      },
+      "visual": {
+        "total_cuts": 10,
+        "cuts_per_sec": 0.4,
+        "overall_asl_sec": 2.25,
+        "cuts_before_drop": 0,
+        "asl_before_drop_sec": 2.69,
+        "cuts_after_drop": 10,
+        "asl_after_drop_sec": 2.0,
+        "pacing_acceleration_ratio": 1.34,
+        "beat_sync_pct": 90.0,
+        "onset_sync_pct": 60.0,
+        "flash_spike_count": 4,
+        "flash_on_cut_count": 4,
+        "black_dip_count": 0,
+        "avg_brightness": 61.6,
+        "avg_contrast_std": 56.0,
+        "avg_saturation": 90.6,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.53,
+        "letterbox_pct": 0.0,
+        "motion_before_drop": 5.02,
+        "motion_after_drop": 5.92,
+        "motion_drop_ratio": 1.18,
+        "motion_p10": 0.51,
+        "motion_p50": 3.37,
+        "motion_p90": 14.46,
+        "speed_ramp_index": 28.35,
+        "cut_timestamps_sample": [
+          4.52,
+          5.42,
+          8.07,
+          8.95,
+          11.62,
+          12.5,
+          18.68,
+          20.45,
+          22.22,
+          24.68
+        ],
+        "flash_timestamps_sample": [
+          8.07,
+          8.23,
+          8.83,
+          20.45
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\movie_tv_edit_Bmn_Qm1OR_s_sheet.jpg",
+      "visual_observations": [
+        "60fps high-craft cinema actor-to-iconic-role transformation edit (Bill Skarsgard -> Cillian Murphy / Peaky Blinders / Oppenheimer).",
+        "Heavy vertical directional motion-blur whip-pan transitions (seen clearly at t=8.1s) paired with 4 white flash spikes.",
+        "Shifts from warm interview lighting to deep dark desaturated cinema contrast (brightness 61.6) with a clean red-slash lower-third name tag.",
+        "Top persistent title anchor with bold yellow/white accent typography and subtle glow."
+      ]
+    },
+    {
+      "id": "2a1j-7atvXM",
+      "genre": "movie_tv_edit",
+      "benchmark_rank": 3,
+      "url": "https://www.youtube.com/shorts/2a1j-7atvXM",
+      "title": "HORUS 🆚 SET ⚔️ FIGHT 🔥 #godofegypt #horus #god #trending #viral #shorts #fyp #edit",
+      "channel": "Ironthrone369",
+      "view_count": 1860029,
+      "like_count": 0,
+      "upload_date": "20261009",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30.0,
+        "duration_sec": 33.13,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1832.1,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 123.0,
+        "beat_count": 69,
+        "beat_drop_sec": 15.46,
+        "drop_energy_ratio": 1.26,
+        "bass_drop_ratio": 1.8,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -18.4,
+        "peak_rms_db": -6.1,
+        "dynamic_range_db": 10.3
+      },
+      "visual": {
+        "total_cuts": 18,
+        "cuts_per_sec": 0.54,
+        "overall_asl_sec": 1.74,
+        "cuts_before_drop": 7,
+        "asl_before_drop_sec": 1.93,
+        "cuts_after_drop": 11,
+        "asl_after_drop_sec": 1.47,
+        "pacing_acceleration_ratio": 1.31,
+        "beat_sync_pct": 50.0,
+        "onset_sync_pct": 72.2,
+        "flash_spike_count": 2,
+        "flash_on_cut_count": 2,
+        "black_dip_count": 0,
+        "avg_brightness": 71.9,
+        "avg_contrast_std": 75.8,
+        "avg_saturation": 70.8,
+        "brightness_mood": "moody_dim",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 99.0,
+        "motion_before_drop": 10.02,
+        "motion_after_drop": 6.28,
+        "motion_drop_ratio": 0.63,
+        "motion_p10": 0.0,
+        "motion_p50": 6.39,
+        "motion_p90": 18.13,
+        "speed_ramp_index": 60.43,
+        "cut_timestamps_sample": [
+          3.4,
+          3.7,
+          5.2,
+          5.87,
+          12.33,
+          12.5,
+          15.0,
+          16.3,
+          16.7,
+          17.13,
+          18.4,
+          19.17,
+          22.13,
+          23.23,
+          25.2,
+          26.27,
+          27.6,
+          31.23
+        ],
+        "flash_timestamps_sample": [
+          12.57,
+          16.37
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\movie_tv_edit_2a1j-7atvXM_sheet.jpg",
+      "visual_observations": [
+        "Gods of Egypt (Horus vs Set) dramatic action-cinema vertical edit with heavy 20% top/bottom black letterbox bars.",
+        "Stylized fiery orange-red italic serif dialogue captions anchored in lower-center safe zone ('Is it true you still never miss?').",
+        "Accelerates cutting from 1.93s ASL pre-drop to 1.47s ASL post-drop, culminating in a full cyan-white lens flare flash burst at t=28.7s.",
+        "Subtle creator watermark (@ironthrone369) centered low at ~40% opacity."
+      ]
+    },
+    {
+      "id": "FFTmKhdt--U",
+      "genre": "movie_tv_edit",
+      "benchmark_rank": 4,
+      "url": "https://www.youtube.com/shorts/FFTmKhdt--U",
+      "title": "One Attack Changes Everything 💥|| Wonder Woman",
+      "channel": "Hiraarge",
+      "view_count": 1154015,
+      "like_count": 4693,
+      "upload_date": "20260925",
+      "technical": {
+        "width": 720,
+        "height": 1280,
+        "fps": 30.0,
+        "duration_sec": 26.96,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1338.5,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 103.4,
+        "beat_count": 40,
+        "beat_drop_sec": 15.53,
+        "drop_energy_ratio": 1.1,
+        "bass_drop_ratio": 1.13,
+        "has_clear_beat_drop": false,
+        "mean_rms_db": -11.0,
+        "peak_rms_db": -6.3,
+        "dynamic_range_db": 6.1
+      },
+      "visual": {
+        "total_cuts": 32,
+        "cuts_per_sec": 1.19,
+        "overall_asl_sec": 0.81,
+        "cuts_before_drop": 21,
+        "asl_before_drop_sec": 0.71,
+        "cuts_after_drop": 11,
+        "asl_after_drop_sec": 0.94,
+        "pacing_acceleration_ratio": 0.76,
+        "beat_sync_pct": 37.5,
+        "onset_sync_pct": 37.5,
+        "flash_spike_count": 2,
+        "flash_on_cut_count": 2,
+        "black_dip_count": 0,
+        "avg_brightness": 130.9,
+        "avg_contrast_std": 47.4,
+        "avg_saturation": 50.9,
+        "brightness_mood": "balanced",
+        "vignette_corner_center_ratio": 0.91,
+        "letterbox_pct": 0.0,
+        "motion_before_drop": 10.29,
+        "motion_after_drop": 9.76,
+        "motion_drop_ratio": 0.95,
+        "motion_p10": 0.01,
+        "motion_p50": 9.05,
+        "motion_p90": 22.45,
+        "speed_ramp_index": 74.83,
+        "cut_timestamps_sample": [
+          0.53,
+          1.13,
+          1.7,
+          1.83,
+          2.27,
+          2.47,
+          3.63,
+          5.1,
+          5.93,
+          6.33,
+          6.53,
+          7.5,
+          7.87,
+          8.77,
+          9.8,
+          10.47,
+          12.1,
+          12.47,
+          14.43,
+          14.87,
+          15.33,
+          16.2,
+          16.33,
+          16.87,
+          17.53
+        ],
+        "flash_timestamps_sample": [
+          6.33,
+          12.47
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\movie_tv_edit_FFTmKhdt--U_sheet.jpg",
+      "visual_observations": [
+        "Wonder Woman action fight sequence using blurred/zoomed top-and-bottom vertical fill instead of pure black bars.",
+        "Ultra-high cut density (32 cuts in 27s, 0.82s overall ASL) driven by choreography impact hits and 2 flash bursts.",
+        "Upper-third typewriter-style animated story captions with cursor block ('Bracelet Blast - Diana Unleashes A Shockwave').",
+        "High sustained motion energy (10.29 pre-drop / 9.76 post-drop) matching continuous combat action."
+      ]
+    },
+    {
+      "id": "w0n-F09EptU",
+      "genre": "horror_edit",
+      "benchmark_rank": 1,
+      "url": "https://www.youtube.com/shorts/w0n-F09EptU",
+      "title": "Leatherface Edit | The Texas Chainsaw Massacre 1974 #texaschainsawmassacre #leatherface #horroredits",
+      "channel": "HOUSE OF HORRORS",
+      "view_count": 1489508,
+      "like_count": 24980,
+      "upload_date": "20230508",
+      "technical": {
+        "width": 720,
+        "height": 1280,
+        "fps": 30.0,
+        "duration_sec": 10.47,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 946.4,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 172.3,
+        "beat_count": 29,
+        "beat_drop_sec": 2.55,
+        "drop_energy_ratio": 3.88,
+        "bass_drop_ratio": 47.16,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -16.1,
+        "peak_rms_db": -5.8,
+        "dynamic_range_db": 16.1
+      },
+      "visual": {
+        "total_cuts": 11,
+        "cuts_per_sec": 1.06,
+        "overall_asl_sec": 0.86,
+        "cuts_before_drop": 0,
+        "asl_before_drop_sec": 2.55,
+        "cuts_after_drop": 11,
+        "asl_after_drop_sec": 0.65,
+        "pacing_acceleration_ratio": 3.92,
+        "beat_sync_pct": 0.0,
+        "onset_sync_pct": 18.2,
+        "flash_spike_count": 5,
+        "flash_on_cut_count": 5,
+        "black_dip_count": 0,
+        "avg_brightness": 29.9,
+        "avg_contrast_std": 43.2,
+        "avg_saturation": 111.5,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 65.6,
+        "motion_before_drop": 2.19,
+        "motion_after_drop": 5.41,
+        "motion_drop_ratio": 2.47,
+        "motion_p10": 1.06,
+        "motion_p50": 4.2,
+        "motion_p90": 8.46,
+        "speed_ramp_index": 7.98,
+        "cut_timestamps_sample": [
+          2.57,
+          3.27,
+          3.97,
+          4.7,
+          5.43,
+          6.1,
+          6.8,
+          7.53,
+          8.23,
+          8.93,
+          9.63
+        ],
+        "flash_timestamps_sample": [
+          3.97,
+          5.43,
+          6.8,
+          8.23,
+          9.63
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\horror_edit_w0n-F09EptU_sheet.jpg",
+      "visual_observations": [
+        "Gold-standard 10.5s Texas Chainsaw Massacre (Leatherface) aesthetic horror beat-drop edit.",
+        "Heavy black cinema bars (~18% top/bottom), deeply crushed shadows (brightness 29.9), sickly teal/rust desaturated horror LUT.",
+        "Textbook tension-to-chaos structure: 2.55s slow dread opening -> hard beat drop at 2.55s -> ASL collapses 3.92x (2.55s -> 0.65s) with 5 white flashes on cuts.",
+        "Motion energy jumps 2.47x (2.19 -> 5.41) post-drop via aggressive cut-shakes and frantic chainsaw movement; tiny translucent bottom watermark."
+      ]
+    },
+    {
+      "id": "YWwTRA6TISA",
+      "genre": "horror_edit",
+      "benchmark_rank": 2,
+      "url": "https://www.youtube.com/shorts/YWwTRA6TISA",
+      "title": "The Conjuring 2013 Aesthetic Edit 🖤 #theconjuring #theconjuringuniverse #conjuring",
+      "channel": "HOUSE OF HORRORS",
+      "view_count": 432432,
+      "like_count": 0,
+      "upload_date": "20230712",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 60.0,
+        "duration_sec": 12.1,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1996.4,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 117.5,
+        "beat_count": 23,
+        "beat_drop_sec": 1.49,
+        "drop_energy_ratio": 1.54,
+        "bass_drop_ratio": 1.64,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -12.1,
+        "peak_rms_db": -5.7,
+        "dynamic_range_db": 7.2
+      },
+      "visual": {
+        "total_cuts": 21,
+        "cuts_per_sec": 1.75,
+        "overall_asl_sec": 0.55,
+        "cuts_before_drop": 2,
+        "asl_before_drop_sec": 0.5,
+        "cuts_after_drop": 19,
+        "asl_after_drop_sec": 0.53,
+        "pacing_acceleration_ratio": 0.94,
+        "beat_sync_pct": 100.0,
+        "onset_sync_pct": 90.5,
+        "flash_spike_count": 1,
+        "flash_on_cut_count": 1,
+        "black_dip_count": 0,
+        "avg_brightness": 31.4,
+        "avg_contrast_std": 33.8,
+        "avg_saturation": 57.6,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 91.8,
+        "motion_before_drop": 1.65,
+        "motion_after_drop": 2.34,
+        "motion_drop_ratio": 1.42,
+        "motion_p10": 0.01,
+        "motion_p50": 0.12,
+        "motion_p90": 4.21,
+        "speed_ramp_index": 14.03,
+        "cut_timestamps_sample": [
+          0.55,
+          1.08,
+          1.58,
+          2.12,
+          2.63,
+          3.2,
+          3.68,
+          4.2,
+          4.72,
+          5.25,
+          5.78,
+          6.3,
+          6.82,
+          7.87,
+          8.38,
+          8.9,
+          9.43,
+          9.93,
+          10.48,
+          10.98,
+          11.52
+        ],
+        "flash_timestamps_sample": [
+          5.25
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\horror_edit_YWwTRA6TISA_sheet.jpg",
+      "visual_observations": [
+        "60fps The Conjuring (2013) rapid-cut aesthetic horror edit (21 cuts in 12.1s, 0.55s overall ASL).",
+        "Signature vertical directional motion-blur whip transitions (t=5.2s) linking claustrophobic close-ups into wide symmetrical corridor horror reveals (Valak at t=9.4s).",
+        "Thick black letterbox bars, deep low-key lighting (brightness 31.4), warm-sepia shadows with zero distracting text overlays.",
+        "Zero emoji/caption clutter — relies purely on rhythm, motion-blur whips, and oppressive sound design."
+      ]
+    },
+    {
+      "id": "gz2iMPTaE7w",
+      "genre": "horror_edit",
+      "benchmark_rank": 3,
+      "url": "https://www.youtube.com/shorts/gz2iMPTaE7w",
+      "title": "Pennywise Is watching us ☠️ | #shortvideo #shortsfeed #pennywise",
+      "channel": "scary game playz",
+      "view_count": 5080834,
+      "like_count": 0,
+      "upload_date": "20260909",
+      "technical": {
+        "width": 720,
+        "height": 1280,
+        "fps": 60.0,
+        "duration_sec": 21.32,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1604.7,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 112.3,
+        "beat_count": 39,
+        "beat_drop_sec": 15.23,
+        "drop_energy_ratio": 1.11,
+        "bass_drop_ratio": 1.6,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -21.9,
+        "peak_rms_db": -16.1,
+        "dynamic_range_db": 8.6
+      },
+      "visual": {
+        "total_cuts": 13,
+        "cuts_per_sec": 0.61,
+        "overall_asl_sec": 1.52,
+        "cuts_before_drop": 8,
+        "asl_before_drop_sec": 1.69,
+        "cuts_after_drop": 5,
+        "asl_after_drop_sec": 1.0,
+        "pacing_acceleration_ratio": 1.69,
+        "beat_sync_pct": 46.2,
+        "onset_sync_pct": 15.4,
+        "flash_spike_count": 0,
+        "flash_on_cut_count": 0,
+        "black_dip_count": 0,
+        "avg_brightness": 58.0,
+        "avg_contrast_std": 70.1,
+        "avg_saturation": 45.3,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 100.0,
+        "motion_before_drop": 4.32,
+        "motion_after_drop": 4.38,
+        "motion_drop_ratio": 1.01,
+        "motion_p10": 0.01,
+        "motion_p50": 1.54,
+        "motion_p90": 13.43,
+        "speed_ramp_index": 44.77,
+        "cut_timestamps_sample": [
+          4.53,
+          6.2,
+          7.97,
+          9.37,
+          12.2,
+          13.15,
+          14.15,
+          15.05,
+          16.58,
+          18.15,
+          18.5,
+          19.63,
+          21.22
+        ],
+        "flash_timestamps_sample": []
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\horror_edit_gz2iMPTaE7w_sheet.jpg",
+      "visual_observations": [
+        "5.08M-view 60fps Pennywise (IT) viral phonk/skull-drop horror edit.",
+        "Black letterbox framing with minimal upper-bar emoji hook ('☠️🔥') leaving clean center focus.",
+        "Builds eerie suspense across 15.2s (1.69s ASL) before hitting a late beat drop at 15.23s where ASL tightens to 1.00s.",
+        "Uses glowing animated skull overlay pulsing on Pennywise's jump-scare beat (t=17.3s & t=19.7s) — a dominant YouTube Shorts horror-phonk trope."
+      ]
+    },
+    {
+      "id": "0vW9n2XuaoE",
+      "genre": "horror_edit",
+      "benchmark_rank": 4,
+      "url": "https://www.youtube.com/shorts/0vW9n2XuaoE",
+      "title": "Most Scary scene in horror movie history 💀💔|| Conjuring || Horror Movie",
+      "channel": "PT EDITS",
+      "view_count": 538386,
+      "like_count": 8770,
+      "upload_date": "20250610",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 25.0,
+        "duration_sec": 41.1,
+        "video_codec": "vp9",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1143.4,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 117.5,
+        "beat_count": 79,
+        "beat_drop_sec": 32.53,
+        "drop_energy_ratio": 4.32,
+        "bass_drop_ratio": 6.78,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -17.8,
+        "peak_rms_db": -4.3,
+        "dynamic_range_db": 22.0
+      },
+      "visual": {
+        "total_cuts": 12,
+        "cuts_per_sec": 0.29,
+        "overall_asl_sec": 3.16,
+        "cuts_before_drop": 9,
+        "asl_before_drop_sec": 3.25,
+        "cuts_after_drop": 3,
+        "asl_after_drop_sec": 2.13,
+        "pacing_acceleration_ratio": 1.53,
+        "beat_sync_pct": 41.7,
+        "onset_sync_pct": 50.0,
+        "flash_spike_count": 1,
+        "flash_on_cut_count": 1,
+        "black_dip_count": 1,
+        "avg_brightness": 35.4,
+        "avg_contrast_std": 41.9,
+        "avg_saturation": 25.4,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 97.1,
+        "motion_before_drop": 2.96,
+        "motion_after_drop": 3.07,
+        "motion_drop_ratio": 1.04,
+        "motion_p10": 0.23,
+        "motion_p50": 2.31,
+        "motion_p90": 6.4,
+        "speed_ramp_index": 21.33,
+        "cut_timestamps_sample": [
+          3.68,
+          5.88,
+          8.04,
+          11.0,
+          13.48,
+          17.4,
+          19.48,
+          21.96,
+          25.0,
+          33.32,
+          35.12,
+          37.64
+        ],
+        "flash_timestamps_sample": [
+          11.0
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\horror_edit_0vW9n2XuaoE_sheet.jpg",
+      "visual_observations": [
+        "41.1s slow-burn Conjuring horror suspense edit showcasing the long-buildup archetype.",
+        "Very heavy cinema black bars (~24% top/bottom) + cold desaturated grey-green horror color grade (brightness 35.4).",
+        "Deliberately slow 3.25s ASL for 32.5s of mounting dread before accelerating to 2.13s ASL at the 32.53s scare climax.",
+        "Minimal tiny pink watermark low-center; relies on prolonged framing tension rather than flash spam."
+      ]
+    },
+    {
+      "id": "B1bG2-_UwEM",
+      "genre": "dark_psychology",
+      "benchmark_rank": 1,
+      "url": "https://www.youtube.com/shorts/B1bG2-_UwEM",
+      "title": "Stay Silent and Become Dangerous👿|| #shorts #powerofsilence #motivation #selfimprovement #psychology",
+      "channel": "FactNova Prashant 🚀",
+      "view_count": 1867227,
+      "like_count": 0,
+      "upload_date": "20261011",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30.0,
+        "duration_sec": 17.88,
+        "video_codec": "vp9",
+        "audio_codec": "aac",
+        "bitrate_kbps": 2938.8,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 117.5,
+        "beat_count": 35,
+        "beat_drop_sec": 9.8,
+        "drop_energy_ratio": 0.95,
+        "bass_drop_ratio": 1.76,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -30.9,
+        "peak_rms_db": -21.9,
+        "dynamic_range_db": 12.0
+      },
+      "visual": {
+        "total_cuts": 17,
+        "cuts_per_sec": 0.95,
+        "overall_asl_sec": 0.99,
+        "cuts_before_drop": 12,
+        "asl_before_drop_sec": 0.75,
+        "cuts_after_drop": 5,
+        "asl_after_drop_sec": 1.34,
+        "pacing_acceleration_ratio": 0.56,
+        "beat_sync_pct": 47.1,
+        "onset_sync_pct": 100.0,
+        "flash_spike_count": 6,
+        "flash_on_cut_count": 6,
+        "black_dip_count": 8,
+        "avg_brightness": 43.5,
+        "avg_contrast_std": 54.4,
+        "avg_saturation": 146.8,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.09,
+        "letterbox_pct": 88.9,
+        "motion_before_drop": 3.7,
+        "motion_after_drop": 2.36,
+        "motion_drop_ratio": 0.64,
+        "motion_p10": 0.0,
+        "motion_p50": 1.66,
+        "motion_p90": 8.98,
+        "speed_ramp_index": 29.93,
+        "cut_timestamps_sample": [
+          1.37,
+          1.5,
+          2.67,
+          2.8,
+          4.0,
+          4.13,
+          4.73,
+          4.87,
+          6.67,
+          8.27,
+          8.4,
+          9.23,
+          10.97,
+          13.4,
+          13.97,
+          15.63,
+          17.2
+        ],
+        "flash_timestamps_sample": [
+          1.5,
+          2.83,
+          4.13,
+          4.87,
+          6.8,
+          8.37
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\dark_psychology_B1bG2-_UwEM_sheet.jpg",
+      "visual_observations": [
+        "1.87M-view archetype of the viral faceless Dark Psychology Short.",
+        "Pure jet-black 9:16 canvas with a centered ~4:3/1:1 heavily vignetted, desaturated visual window (brightness 43.5).",
+        "Persistent bold serif top title with signature WHITE + BLOOD-RED power-word split ('STAY SILENT').",
+        "Lower-zone italic kinetic captions with matching red emphasis words ('JO LOG TUMHARA'), 6 flash/cut spikes, and 1.00s crisp B-roll cadence."
+      ]
+    },
+    {
+      "id": "eFY3uxP-nj4",
+      "genre": "dark_psychology",
+      "benchmark_rank": 2,
+      "url": "https://www.youtube.com/shorts/eFY3uxP-nj4",
+      "title": "Goggins Mindset 💀 | Stay Hard #davidgoggins #motivation #shorts",
+      "channel": "𝙰𝙽𝙸𝚅𝙰𝚃𝙸𝙾𝙽",
+      "view_count": 25801716,
+      "like_count": 258758,
+      "upload_date": "20260814",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 60.0,
+        "duration_sec": 22.87,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1837.9,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 107.7,
+        "beat_count": 44,
+        "beat_drop_sec": 2.55,
+        "drop_energy_ratio": 1.52,
+        "bass_drop_ratio": 2.15,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -6.4,
+        "peak_rms_db": -1.6,
+        "dynamic_range_db": 8.7
+      },
+      "visual": {
+        "total_cuts": 10,
+        "cuts_per_sec": 0.44,
+        "overall_asl_sec": 2.07,
+        "cuts_before_drop": 0,
+        "asl_before_drop_sec": 2.55,
+        "cuts_after_drop": 10,
+        "asl_after_drop_sec": 1.84,
+        "pacing_acceleration_ratio": 1.39,
+        "beat_sync_pct": 80.0,
+        "onset_sync_pct": 20.0,
+        "flash_spike_count": 1,
+        "flash_on_cut_count": 0,
+        "black_dip_count": 0,
+        "avg_brightness": 62.2,
+        "avg_contrast_std": 62.9,
+        "avg_saturation": 30.6,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 98.5,
+        "motion_before_drop": 1.5,
+        "motion_after_drop": 3.58,
+        "motion_drop_ratio": 2.39,
+        "motion_p10": 0.79,
+        "motion_p50": 2.69,
+        "motion_p90": 6.93,
+        "speed_ramp_index": 8.77,
+        "cut_timestamps_sample": [
+          3.37,
+          5.53,
+          6.87,
+          10.57,
+          13.23,
+          15.47,
+          18.2,
+          19.73,
+          20.53,
+          21.27
+        ],
+        "flash_timestamps_sample": [
+          18.93
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\dark_psychology_eFY3uxP-nj4_sheet.jpg",
+      "visual_observations": [
+        "25.8M-view 60fps Stoicism / Goggins Mindset viral Short.",
+        "Opens with dark-letterboxed stylized hook visual (2.55s setup), then drops hard at 2.55s into stark monochrome high-contrast footage.",
+        "ASL tightens from 2.55s -> 1.84s while motion energy surges 2.39x (1.50 -> 3.58) post-drop.",
+        "Minimal white centered uppercase label + subtle gothic bottom watermark — proves stripped-back contrast beats clutter."
+      ]
+    },
+    {
+      "id": "YB838EIb2Dk",
+      "genre": "dark_psychology",
+      "benchmark_rank": 3,
+      "url": "https://www.youtube.com/shorts/YB838EIb2Dk",
+      "title": "Why Marcus Aurelius Thought About Death 💀 #Shorts",
+      "channel": "Psycho Vortex ",
+      "view_count": 189670,
+      "like_count": 6847,
+      "upload_date": "20261118",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30.0,
+        "duration_sec": 29.72,
+        "video_codec": "vp9",
+        "audio_codec": "aac",
+        "bitrate_kbps": 4943.4,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 129.2,
+        "beat_count": 63,
+        "beat_drop_sec": 14.93,
+        "drop_energy_ratio": 1.04,
+        "bass_drop_ratio": 0.96,
+        "has_clear_beat_drop": false,
+        "mean_rms_db": -29.0,
+        "peak_rms_db": -20.9,
+        "dynamic_range_db": 10.7
+      },
+      "visual": {
+        "total_cuts": 18,
+        "cuts_per_sec": 0.61,
+        "overall_asl_sec": 1.56,
+        "cuts_before_drop": 9,
+        "asl_before_drop_sec": 1.49,
+        "cuts_after_drop": 9,
+        "asl_after_drop_sec": 1.47,
+        "pacing_acceleration_ratio": 1.01,
+        "beat_sync_pct": 22.2,
+        "onset_sync_pct": 61.1,
+        "flash_spike_count": 12,
+        "flash_on_cut_count": 12,
+        "black_dip_count": 19,
+        "avg_brightness": 58.0,
+        "avg_contrast_std": 63.8,
+        "avg_saturation": 122.5,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.01,
+        "letterbox_pct": 94.4,
+        "motion_before_drop": 4.24,
+        "motion_after_drop": 4.06,
+        "motion_drop_ratio": 0.96,
+        "motion_p10": 0.95,
+        "motion_p50": 2.56,
+        "motion_p90": 8.75,
+        "speed_ramp_index": 9.21,
+        "cut_timestamps_sample": [
+          0.93,
+          2.0,
+          3.2,
+          5.03,
+          6.63,
+          8.1,
+          9.4,
+          12.03,
+          13.97,
+          16.37,
+          17.47,
+          18.73,
+          20.03,
+          21.77,
+          23.53,
+          24.63,
+          25.8,
+          27.13
+        ],
+        "flash_timestamps_sample": [
+          1.03,
+          3.23,
+          5.13,
+          6.73,
+          8.2,
+          14.07,
+          17.57,
+          18.83,
+          21.87,
+          24.67,
+          25.87,
+          27.2
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\dark_psychology_YB838EIb2Dk_sheet.jpg",
+      "visual_observations": [
+        "Marcus Aurelius / Memento Mori Stoicism faceless aesthetic Short (29.7s, 18 cuts, 12 flash/luma spikes).",
+        "Pure black vertical background with rounded-corner dark-vignetted painterly AI/classical scenes.",
+        "Red + white persistent top header ('Memento Mori') paired with bottom kinetic captions highlighting key phrases in crimson.",
+        "Steady hypnotic ~1.48s ASL cadence synchronized to dark ambient/stoic phonk pulse (129.2 BPM)."
+      ]
+    },
+    {
+      "id": "Fcctzrr2-7s",
+      "genre": "dark_psychology",
+      "benchmark_rank": 4,
+      "url": "https://www.youtube.com/shorts/Fcctzrr2-7s",
+      "title": "The Power of Struggle 💀 #shorts #shortsfeed",
+      "channel": "ClivroX ",
+      "view_count": 213517,
+      "like_count": 6640,
+      "upload_date": "20261029",
+      "technical": {
+        "width": 720,
+        "height": 1280,
+        "fps": 29.97,
+        "duration_sec": 40.29,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1206.2,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 103.4,
+        "beat_count": 69,
+        "beat_drop_sec": 6.69,
+        "drop_energy_ratio": 1.06,
+        "bass_drop_ratio": 1.44,
+        "has_clear_beat_drop": false,
+        "mean_rms_db": -15.5,
+        "peak_rms_db": -9.8,
+        "dynamic_range_db": 8.6
+      },
+      "visual": {
+        "total_cuts": 15,
+        "cuts_per_sec": 0.37,
+        "overall_asl_sec": 2.51,
+        "cuts_before_drop": 3,
+        "asl_before_drop_sec": 1.67,
+        "cuts_after_drop": 12,
+        "asl_after_drop_sec": 2.58,
+        "pacing_acceleration_ratio": 0.65,
+        "beat_sync_pct": 40.0,
+        "onset_sync_pct": 86.7,
+        "flash_spike_count": 2,
+        "flash_on_cut_count": 2,
+        "black_dip_count": 0,
+        "avg_brightness": 51.8,
+        "avg_contrast_std": 62.5,
+        "avg_saturation": 56.9,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.03,
+        "letterbox_pct": 90.9,
+        "motion_before_drop": 2.03,
+        "motion_after_drop": 4.61,
+        "motion_drop_ratio": 2.27,
+        "motion_p10": 0.09,
+        "motion_p50": 2.81,
+        "motion_p90": 10.83,
+        "speed_ramp_index": 36.1,
+        "cut_timestamps_sample": [
+          1.9,
+          2.04,
+          5.91,
+          12.91,
+          15.55,
+          16.25,
+          19.15,
+          22.89,
+          26.46,
+          28.19,
+          28.73,
+          32.13,
+          32.7,
+          35.2,
+          35.67
+        ],
+        "flash_timestamps_sample": [
+          1.9,
+          2.0
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\dark_psychology_Fcctzrr2-7s_sheet.jpg",
+      "visual_observations": [
+        "40.3s allegorical Dark Psychology / Stoic resilience Short ('The Power of Struggle').",
+        "Identical viral faceless template: pure black 9:16 canvas, rounded-corner central visual frame, white + red serif header.",
+        "Dramatic warm-gold flash/color shift (t=1.9s) contrasted against earthy dark shadows (brightness 51.8).",
+        "Motion energy more than doubles after the 6.69s beat drop (2.03 -> 4.61) as the visual metaphor escalates."
+      ]
+    },
+    {
+      "id": "DgVPYmI9omA",
+      "genre": "velocity_speed_ramp",
+      "benchmark_rank": 1,
+      "url": "https://www.youtube.com/shorts/DgVPYmI9omA",
+      "title": "He Was Never Human 🥶😱#shortsX#edit",
+      "channel": "Zevvrax Editz",
+      "view_count": 22688365,
+      "like_count": 0,
+      "upload_date": "20260905",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 60.0,
+        "duration_sec": 21.62,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 884.4,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 103.4,
+        "beat_count": 38,
+        "beat_drop_sec": 3.95,
+        "drop_energy_ratio": 2.01,
+        "bass_drop_ratio": 16.18,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -7.1,
+        "peak_rms_db": -2.1,
+        "dynamic_range_db": 9.2
+      },
+      "visual": {
+        "total_cuts": 12,
+        "cuts_per_sec": 0.56,
+        "overall_asl_sec": 1.66,
+        "cuts_before_drop": 0,
+        "asl_before_drop_sec": 3.95,
+        "cuts_after_drop": 12,
+        "asl_after_drop_sec": 1.36,
+        "pacing_acceleration_ratio": 2.9,
+        "beat_sync_pct": 33.3,
+        "onset_sync_pct": 50.0,
+        "flash_spike_count": 2,
+        "flash_on_cut_count": 2,
+        "black_dip_count": 0,
+        "avg_brightness": 38.6,
+        "avg_contrast_std": 46.0,
+        "avg_saturation": 42.5,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 100.0,
+        "motion_before_drop": 1.09,
+        "motion_after_drop": 1.99,
+        "motion_drop_ratio": 1.83,
+        "motion_p10": 0.0,
+        "motion_p50": 0.01,
+        "motion_p90": 5.25,
+        "speed_ramp_index": 17.5,
+        "cut_timestamps_sample": [
+          4.73,
+          6.07,
+          7.98,
+          9.4,
+          10.85,
+          12.18,
+          13.0,
+          13.67,
+          18.22,
+          18.98,
+          19.8,
+          20.55
+        ],
+        "flash_timestamps_sample": [
+          18.22,
+          20.55
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\velocity_speed_ramp_DgVPYmI9omA_sheet.jpg",
+      "visual_observations": [
+        "22.69M-view 60fps Terminator 2 ('He Was Never Human') gold-standard phonk velocity/speed-ramp edit.",
+        "Heavy black cinema bars (~20% top/bottom), cool metallic desaturated grade (brightness 38.6), clean center framing with tiny bottom watermark.",
+        " textbook speed-ramp pacing: 3.95s smooth slow-motion buildup -> hard bass drop at 3.95s -> ASL accelerates 2.90x (3.95s -> 1.36s) with 2 white flashes.",
+        "Smooth 60fps optical-flow slow-mo holds snapped by directional motion-blur whip transitions (t=18.2s) and 1.83x motion surge."
+      ]
+    },
+    {
+      "id": "Z2kY38a_idI",
+      "genre": "velocity_speed_ramp",
+      "benchmark_rank": 2,
+      "url": "https://www.youtube.com/shorts/Z2kY38a_idI",
+      "title": "Coook pardon slowed ✨ #treanding #shorts #viral #bmw",
+      "channel": "official _love_880",
+      "view_count": 5931137,
+      "like_count": 0,
+      "upload_date": "20261012",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30.0,
+        "duration_sec": 13.89,
+        "video_codec": "vp9",
+        "audio_codec": "aac",
+        "bitrate_kbps": 4588.9,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 129.2,
+        "beat_count": 29,
+        "beat_drop_sec": 8.01,
+        "drop_energy_ratio": 1.08,
+        "bass_drop_ratio": 1.48,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -17.8,
+        "peak_rms_db": -11.9,
+        "dynamic_range_db": 7.4
+      },
+      "visual": {
+        "total_cuts": 3,
+        "cuts_per_sec": 0.22,
+        "overall_asl_sec": 3.45,
+        "cuts_before_drop": 2,
+        "asl_before_drop_sec": 2.67,
+        "cuts_after_drop": 1,
+        "asl_after_drop_sec": 2.9,
+        "pacing_acceleration_ratio": 0.92,
+        "beat_sync_pct": 0.0,
+        "onset_sync_pct": 66.7,
+        "flash_spike_count": 1,
+        "flash_on_cut_count": 1,
+        "black_dip_count": 0,
+        "avg_brightness": 96.6,
+        "avg_contrast_std": 63.4,
+        "avg_saturation": 76.8,
+        "brightness_mood": "moody_dim",
+        "vignette_corner_center_ratio": 0.81,
+        "letterbox_pct": 0.0,
+        "motion_before_drop": 5.91,
+        "motion_after_drop": 9.23,
+        "motion_drop_ratio": 1.56,
+        "motion_p10": 1.99,
+        "motion_p50": 7.3,
+        "motion_p90": 12.99,
+        "speed_ramp_index": 6.53,
+        "cut_timestamps_sample": [
+          4.7,
+          7.2,
+          9.5
+        ],
+        "flash_timestamps_sample": [
+          9.5
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\velocity_speed_ramp_Z2kY38a_idI_sheet.jpg",
+      "visual_observations": [
+        "5.93M-view full-bleed 9:16 BMW M4 speed-ramp car edit ('Coook pardon slowed').",
+        "Calm bright interior setup (t=3.6s) -> hard beat-drop cut at 8.01s into dark tunnel glowing-headlight reveal (t=8.0s) with flash spike.",
+        "Explodes into hyper-kinetic low-angle rolling road speed-ramps (t=9.5s -> t=12.4s), pushing motion energy from 5.91 to 9.23 (1.56x surge).",
+        "Full-screen vertical framing (zero letterbox bars) maximizes visceral forward speed sensation on mobile."
+      ]
+    },
+    {
+      "id": "ijNZ014-juM",
+      "genre": "velocity_speed_ramp",
+      "benchmark_rank": 3,
+      "url": "https://www.youtube.com/shorts/ijNZ014-juM",
+      "title": "THIS BMW EDITS HITS DIFFERENT 😈☠️",
+      "channel": "Vp edits 4k ",
+      "view_count": 368737,
+      "like_count": 3765,
+      "upload_date": "20260131",
+      "technical": {
+        "width": 720,
+        "height": 1280,
+        "fps": 30.0,
+        "duration_sec": 9.89,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 1363.8,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 123.0,
+        "beat_count": 14,
+        "beat_drop_sec": 7.69,
+        "drop_energy_ratio": 2.29,
+        "bass_drop_ratio": 2.12,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -20.6,
+        "peak_rms_db": -7.4,
+        "dynamic_range_db": 30.0
+      },
+      "visual": {
+        "total_cuts": 14,
+        "cuts_per_sec": 1.42,
+        "overall_asl_sec": 0.66,
+        "cuts_before_drop": 11,
+        "asl_before_drop_sec": 0.64,
+        "cuts_after_drop": 3,
+        "asl_after_drop_sec": 0.54,
+        "pacing_acceleration_ratio": 1.19,
+        "beat_sync_pct": 21.4,
+        "onset_sync_pct": 42.9,
+        "flash_spike_count": 1,
+        "flash_on_cut_count": 1,
+        "black_dip_count": 0,
+        "avg_brightness": 77.3,
+        "avg_contrast_std": 55.3,
+        "avg_saturation": 70.7,
+        "brightness_mood": "moody_dim",
+        "vignette_corner_center_ratio": 0.78,
+        "letterbox_pct": 40.0,
+        "motion_before_drop": 8.14,
+        "motion_after_drop": 3.29,
+        "motion_drop_ratio": 0.4,
+        "motion_p10": 0.42,
+        "motion_p50": 4.59,
+        "motion_p90": 14.87,
+        "speed_ramp_index": 35.4,
+        "cut_timestamps_sample": [
+          1.7,
+          2.93,
+          3.4,
+          4.0,
+          4.2,
+          4.33,
+          4.9,
+          5.3,
+          5.97,
+          6.53,
+          7.07,
+          8.2,
+          8.67,
+          9.17
+        ],
+        "flash_timestamps_sample": [
+          4.4
+        ]
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\velocity_speed_ramp_ijNZ014-juM_sheet.jpg",
+      "visual_observations": [
+        "9.89s ultra-dense BMW M5 speed-ramp edit (14 cuts in under 10s = 0.66s ASL, tightening to 0.54s post-drop!).",
+        "Classic viral bait-and-switch opener (bright outdoor clip) -> abrupt switch to heavy black cinema bars + matte-black BMW M5 speed-ramp cuts at t=7.7s.",
+        "123 BPM crisp rhythmic cutting with flash spike on the reveal transition and clean center-bottom watermark.",
+        "High contrast between bright organic opener and dark moody automotive hero shots."
+      ]
+    },
+    {
+      "id": "pimLZ7NvSDw",
+      "genre": "velocity_speed_ramp",
+      "benchmark_rank": 4,
+      "url": "https://www.youtube.com/shorts/pimLZ7NvSDw",
+      "title": "Sonic's Speed Hit Different 💀🔥| Sonic The Hedgehog | #sonic #edit #shorts",
+      "channel": "Rithu edits ",
+      "view_count": 1770822,
+      "like_count": 16590,
+      "upload_date": "20261111",
+      "technical": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 60.0,
+        "duration_sec": 33.44,
+        "video_codec": "av1",
+        "audio_codec": "aac",
+        "bitrate_kbps": 3071.3,
+        "aspect_ratio": "9:16 (1.78:1)",
+        "is_vertical_9_16": true
+      },
+      "audio": {
+        "has_audio": true,
+        "bpm": 172.3,
+        "beat_count": 96,
+        "beat_drop_sec": 26.35,
+        "drop_energy_ratio": 3.42,
+        "bass_drop_ratio": 56.7,
+        "has_clear_beat_drop": true,
+        "mean_rms_db": -13.8,
+        "peak_rms_db": -2.9,
+        "dynamic_range_db": 17.1
+      },
+      "visual": {
+        "total_cuts": 24,
+        "cuts_per_sec": 0.72,
+        "overall_asl_sec": 1.33,
+        "cuts_before_drop": 19,
+        "asl_before_drop_sec": 1.32,
+        "cuts_after_drop": 5,
+        "asl_after_drop_sec": 1.17,
+        "pacing_acceleration_ratio": 1.13,
+        "beat_sync_pct": 50.0,
+        "onset_sync_pct": 62.5,
+        "flash_spike_count": 0,
+        "flash_on_cut_count": 0,
+        "black_dip_count": 0,
+        "avg_brightness": 55.2,
+        "avg_contrast_std": 72.9,
+        "avg_saturation": 58.6,
+        "brightness_mood": "dark",
+        "vignette_corner_center_ratio": 0.0,
+        "letterbox_pct": 100.0,
+        "motion_before_drop": 2.39,
+        "motion_after_drop": 5.25,
+        "motion_drop_ratio": 2.2,
+        "motion_p10": 0.0,
+        "motion_p50": 1.78,
+        "motion_p90": 6.57,
+        "speed_ramp_index": 21.9,
+        "cut_timestamps_sample": [
+          0.75,
+          2.67,
+          3.23,
+          4.07,
+          7.05,
+          8.88,
+          9.47,
+          10.28,
+          11.62,
+          12.45,
+          13.35,
+          13.92,
+          15.42,
+          16.93,
+          18.77,
+          20.82,
+          21.9,
+          22.73,
+          23.38,
+          26.43,
+          27.83,
+          29.2,
+          30.57,
+          31.93
+        ],
+        "flash_timestamps_sample": []
+      },
+      "keyframe_sheet_local": "C:\\Users\\Way4U\\.t3\\scratch\\2026-12-06-https-www-instagram-com-p-28277f5b\\data\\research\\keyframes\\velocity_speed_ramp_pimLZ7NvSDw_sheet.jpg",
+      "visual_observations": [
+        "1.77M-view 60fps Sonic velocity edit (172.3 BPM, 24 cuts across 33.4s).",
+        "Heavy black cinema bars (~22% top/bottom) with bold HDR contrast pop and high saturation on hero frames.",
+        "Relentless 60fps velocity cuts (1.32s ASL pre-drop -> 1.17s post-drop) with massive 2.20x motion energy surge (2.39 -> 5.25) on the 26.35s climax drop.",
+        "Demonstrates ultra-smooth 60fps frame interpolation / Twixtor-style velocity ramps."
+      ]
+    }
+  ]
+}

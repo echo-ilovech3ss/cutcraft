@@ -148,6 +148,7 @@ export interface WorkflowStep {
 
 export interface JobExports {
   premiere_xml?: string | null;
+  after_effects_jsx?: string | null;
   otio_json?: string | null;
   extendscript_jsx?: string | null;
   captions_srt?: string | null;

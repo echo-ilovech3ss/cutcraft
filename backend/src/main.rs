@@ -417,6 +417,7 @@ async fn download_export(
 
     let path_str = match kind.as_str() {
         "premiere_xml" | "xml" => exports.premiere_xml,
+        "after_effects_jsx" | "ae_jsx" | "ae" => exports.after_effects_jsx,
         "otio_json" | "otio" => exports.otio_json,
         "extendscript_jsx" | "jsx" => exports.extendscript_jsx,
         "captions_srt" | "srt" => exports.captions_srt,
@@ -437,7 +438,7 @@ async fn download_export(
         "premiere_xml" | "xml" => "application/xml",
         "otio_json" | "otio" | "timeline_json" | "json" => "application/json",
         "captions_srt" | "srt" => "application/x-subrip",
-        "extendscript_jsx" | "jsx" => "application/javascript",
+        "extendscript_jsx" | "jsx" | "after_effects_jsx" | "ae_jsx" | "ae" => "application/javascript",
         "preview_video" | "video" => "video/mp4",
         _ => "application/octet-stream",
     };
@@ -693,7 +694,11 @@ mod tests {
         let root = resolve_project_root();
         let found = skills::loader::discover_skills(&root, &[]);
         assert!(found.iter().any(|s| s.id == "reel-recreate"));
+        assert!(found.iter().any(|s| s.id == "movie-edit"));
+        assert!(found.iter().any(|s| s.id == "horror-edit"));
+        assert!(found.iter().any(|s| s.id == "dark-psychology"));
+        assert!(found.iter().any(|s| s.id == "ai-pov-story"));
         assert!(found.iter().any(|s| s.id == "smart-clean"));
-        assert!(found.iter().any(|s| s.id == "craftee-flims-template"));
+        assert!(found.iter().any(|s| s.id == "craftee-flims"));
     }
 }

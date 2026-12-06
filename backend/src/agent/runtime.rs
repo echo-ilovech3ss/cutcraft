@@ -62,6 +62,21 @@ pub struct DirectorCaption {
     pub text: String,
 }
 
+/// Token-efficient curation plan from a compact ~300-token Rust ClipSheet.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CuratedEditPlan {
+    #[serde(default)]
+    pub sequence_name: Option<String>,
+    #[serde(default)]
+    pub selected_indices: Vec<usize>,
+    #[serde(default)]
+    pub director_notes: Option<String>,
+    #[serde(default)]
+    pub target_duration_sec: Option<f64>,
+    #[serde(default)]
+    pub hook_captions: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectionTestResult {
     pub ok: bool,
@@ -1165,6 +1180,68 @@ pub async fn direct_timeline(
     }
 }
 
+/// Ultra-token-efficient human-style edit curator:
+/// Receives ONLY the compact ~300-token Rust ClipSheet + audio BPM/beat-drop map
+/// and picks exact hero shot indices, order, pacing, and hook captions for
+/// movie edits (e.g. Lanterns), horror edits, dark psychology, and AI POV Shorts.
+pub async fn curate_clip_sheet(
+    req: &ChatRunRequest,
+    shot_sheet_text: &str,
+    style_preset: &str,
+    bpm: f64,
+    duration_hint: f64,
+    config: &AppConfig,
+    job_id: &str,
+    usage_tracker: Option<&UsageTracker>,
+) -> Option<CuratedEditPlan> {
+    let preset = config.active_preset(req.model.as_deref());
+    if preset.provider_kind == ProviderKind::Deterministic
+        || preset.intelligence_mode == IntelligenceMode::Off
+    {
+        return None;
+    }
+
+    let api_key = config.resolve_api_key(&preset);
+    let system_prompt = format!(
+        "You are an elite viral short-form video editor specializing in `{style_preset}` edits for Premiere Pro + After Effects.\n\
+         You are given a compact Rust-mined Hero Shot Sheet (zero wasted tokens). Pick the best 6–14 shot indices in narrative/hype order: slow moody buildup -> hard beat drop peak action/flash -> punchy outro.\n\
+         Respond ONLY with valid JSON:\n\
+         {{\"sequence_name\":\"Safe_Name\",\"selected_indices\":[0,2,5,1,4],\"target_duration_sec\":22.0,\"director_notes\":\"1-2 crisp sentences on cut rhythm, speed-ramp peaks, and color/filter mood\",\"hook_captions\":[\"2-4 word viral hook line\",\"second punchy line\"]}}"
+    );
+
+    let user_prompt = format!(
+        "User brief: {}\nStyle: {} | Audio BPM: {:.1} | Target length: ~{:.0}s\n\nHERO SHOT SHEET:\n{}",
+        req.message, style_preset, bpm, duration_hint, shot_sheet_text
+    );
+
+    match call_llm_tracked(
+        &preset,
+        api_key,
+        &system_prompt,
+        &user_prompt,
+        &[],
+        700,
+        45,
+        "director",
+        Some(job_id.to_string()),
+        usage_tracker,
+    )
+    .await
+    {
+        Ok(out) => match extract_json_object(&out.text) {
+            Ok(v) => serde_json::from_value::<CuratedEditPlan>(v).ok(),
+            Err(e) => {
+                tracing::warn!("CuratedEditPlan non-JSON: {}", e);
+                None
+            }
+        },
+        Err(e) => {
+            tracing::info!("curate_clip_sheet skipped ({}) — using Rust drama ranking", e);
+            None
+        }
+    }
+}
+
 fn fallback_decision(
     explicit_skill: Option<&SkillManifest>,
     req: &ChatRunRequest,
@@ -1208,14 +1285,22 @@ fn heuristic_pick_skill<'a>(
     skills: &'a [SkillManifest],
 ) -> &'a SkillManifest {
     let lower = req.message.to_lowercase();
-    let target = if lower.contains("silence") || lower.contains("clean") || lower.contains("dead air") {
+    let target = if lower.contains("horror") || lower.contains("scary") || lower.contains("creepy") {
+        "horror-edit"
+    } else if lower.contains("dark psych") || lower.contains("stoic") || lower.contains("manipulat") {
+        "dark-psychology"
+    } else if lower.contains("lantern") || lower.contains("movie") || lower.contains("cinema") || lower.contains("velocity") {
+        "movie-edit"
+    } else if lower.contains("pov") || lower.contains("history") || lower.contains("mythology") {
+        "ai-pov-story"
+    } else if lower.contains("silence") || lower.contains("clean") || lower.contains("dead air") {
         "smart-clean"
     } else if lower.contains("caption") || lower.contains("subtitle") || lower.contains("srt") {
         "auto-captions"
     } else if lower.contains("match cut") || lower.contains("match-cut") {
         "match-cut"
-    } else if lower.contains("craftee") || lower.contains("roblox") || lower.contains("story") {
-        "craftee-flims-template"
+    } else if lower.contains("craftee") || lower.contains("roblox") {
+        "craftee-flims"
     } else {
         "reel-recreate"
     };

@@ -272,6 +272,7 @@ pub enum JobStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobExports {
     pub premiere_xml: Option<String>,
+    pub after_effects_jsx: Option<String>,
     pub otio_json: Option<String>,
     pub extendscript_jsx: Option<String>,
     pub captions_srt: Option<String>,

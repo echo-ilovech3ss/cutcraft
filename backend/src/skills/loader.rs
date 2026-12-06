@@ -77,7 +77,13 @@ fn parse_skill_dir(skill_dir: &Path, skill_md: &Path) -> Option<SkillManifest> {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "custom-skill".to_string());
 
-    let id = slugify(&fm.name.clone().unwrap_or_else(|| folder_name.clone()));
+    let id = slugify(
+        fm.slash_command
+            .as_deref()
+            .map(|s| s.trim_start_matches('/'))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&folder_name),
+    );
     let name = fm.name.unwrap_or_else(|| title_case(&folder_name));
     let slash_command = fm
         .slash_command

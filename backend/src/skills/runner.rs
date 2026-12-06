@@ -1,12 +1,12 @@
 use crate::config::AppConfig;
-use crate::exporters::{extendscript, fcp7_xml, otio, srt};
+use crate::exporters::{after_effects, extendscript, fcp7_xml, otio, srt};
 use crate::usage::UsageTracker;
 use crate::models::{
     CaptionCue, ChatRunRequest, ClipItem, JobExports, JobState, JobStatus, MediaAsset, MediaType,
     MotionTransform, ReferenceAnalysis, SkillManifest, StepStatus, TimelineIR, TimelineMarker,
     Track, VideoProbe, WorkflowStep,
 };
-use crate::pipeline::{assembler, audio, downloader, speech, vision};
+use crate::pipeline::{assembler, audio, clip_miner, downloader, sfx, speech, vision};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -77,6 +77,14 @@ pub fn initial_steps_for_skill(skill: &SkillManifest) -> Vec<WorkflowStep> {
             step("speech", "Transcribing word timestamps"),
             step("export", "Building SRT & Premiere XML"),
         ],
+        Some("movie-edit") | Some("horror-edit") | Some("dark-psychology") | Some("ai-pov-story") => vec![
+            step("ingest", "Ingesting raw footage & audio"),
+            step("mine", "Mining hero moments (0-token Rust CV)"),
+            step("beats", "Detecting BPM & beat drop"),
+            step("curate", "AI Director curating Shot Sheet"),
+            step("assemble", "Building 9:16 timeline + Auto-SFX"),
+            step("export", "Compiling Premiere XML & After Effects JSX"),
+        ],
         Some("match-cut") => vec![
             step("ingest", "Analyzing clip motion & framing"),
             step("match", "Finding best match-cut order"),
@@ -111,6 +119,12 @@ pub async fn execute_skill_job(
     let job_dir = ctx.project_root.join("data").join("jobs").join(&ctx.job_id);
     let result = match skill.builtin_pipeline.as_deref() {
         Some("reel-recreate") => run_reel_recreate(&ctx, &job_dir, &req, llm_plan).await,
+        Some("movie-edit") => run_niche_edit_pipeline(&ctx, &job_dir, &req, "movie_edit").await,
+        Some("horror-edit") => run_niche_edit_pipeline(&ctx, &job_dir, &req, "horror_edit").await,
+        Some("dark-psychology") => {
+            run_niche_edit_pipeline(&ctx, &job_dir, &req, "dark_psychology").await
+        }
+        Some("ai-pov-story") => run_niche_edit_pipeline(&ctx, &job_dir, &req, "ai_pov").await,
         Some("smart-clean") => run_smart_clean(&ctx, &job_dir, &req).await,
         Some("auto-captions") => run_auto_captions(&ctx, &job_dir, &req).await,
         Some("match-cut") => run_match_cut(&ctx, &job_dir, &req).await,
@@ -276,10 +290,16 @@ async fn run_reel_recreate(
     )
     .await;
 
-    // Step 7: Compile Premiere XML, OTIO, SRT, ExtendScript & Timeline JSON
-    ctx.update_step("captions", StepStatus::Working, 70, Some("Compiling Premiere Pro XML, OTIO & SRT".into())).await;
-    let exports = write_all_exports(job_dir, &timeline, Some(&ref_path)).await?;
-    ctx.update_step("captions", StepStatus::Done, 100, Some("Premiere timeline ready".into())).await;
+    // Step 7: Attach Auto-SFX track (A2) & Compile Premiere XML, After Effects JSX, OTIO & SRT
+    ctx.update_step("captions", StepStatus::Working, 70, Some("Adding Auto-SFX & compiling Premiere XML + AE JSX".into())).await;
+    let sfx_bank = sfx::ensure_sfx_bank(&ctx.project_root);
+    let (sfx_assets, sfx_track) = sfx::build_sfx_audio_track(&timeline, "reel_recreate", &sfx_bank);
+    timeline.assets.extend(sfx_assets);
+    if let Some(track) = sfx_track {
+        timeline.audio_tracks.push(track);
+    }
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, "reel_recreate", Some(&ref_path)).await?;
+    ctx.update_step("captions", StepStatus::Done, 100, Some("Premiere XML & AE JSX ready".into())).await;
 
     let keyframe_urls: Vec<String> = shots
         .iter()
@@ -344,7 +364,7 @@ async fn run_smart_clean(
     ctx.update_step("assemble", StepStatus::Done, 100, Some(format!("New duration: {:.1}s", timeline.duration_sec))).await;
 
     ctx.update_step("export", StepStatus::Working, 80, None).await;
-    let exports = write_all_exports(job_dir, &timeline, Some(&src_path)).await?;
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, "smart_clean", Some(&src_path)).await?;
     ctx.update_step("export", StepStatus::Done, 100, Some("XML ready".into())).await;
 
     let saved = (probe.duration_sec - timeline.duration_sec).max(0.0);
@@ -457,7 +477,7 @@ async fn run_auto_captions(
         metadata: HashMap::new(),
     };
 
-    let exports = write_all_exports(job_dir, &timeline, Some(&src_path)).await?;
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, "smart_clean", Some(&src_path)).await?;
     ctx.update_step("export", StepStatus::Done, 100, Some("SRT + XML ready".into())).await;
 
     let summary = serde_json::json!({ "captions": captions.len(), "duration_sec": probe.duration_sec });
@@ -558,7 +578,7 @@ async fn run_match_cut(
         metadata: HashMap::new(),
     };
 
-    let exports = write_all_exports(job_dir, &timeline, None).await?;
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, "match_cut", None).await?;
     ctx.update_step("export", StepStatus::Done, 100, Some("XML ready".into())).await;
 
     let summary = serde_json::json!({ "clips_matched": scored.len(), "duration_sec": cursor });
@@ -575,6 +595,280 @@ async fn run_match_cut(
 ///   and reads back a `TimelineIR` JSON on stdout!
 /// - If the skill is a pure `SKILL.md` (no script), compiles a multi-track storyboard Premiere timeline
 ///   directly from the LLM plan / prompt beats + attached assets!
+/// Token-efficient niche editing pipeline for `/movie-edit` (e.g. Lanterns), `/horror-edit`,
+/// `/dark-psychology`, and `/ai-pov-story`:
+/// 1. Ingests 1..N raw source video clips + optional audio/reference URL.
+/// 2. Pure Rust mines top hero moments (0 LLM tokens!) into a ~300-token Shot Sheet.
+/// 3. Rust FFT extracts BPM & beat drop.
+/// 4. AI Director reads ONLY the ~300-token Shot Sheet to curate human-style cut order & pacing.
+/// 5. Compiles a true 9:16 60fps sequence with Auto-SFX (`A2`), Premiere XML, and After Effects Bezier speed-ramp `.ae.jsx`.
+async fn run_niche_edit_pipeline(
+    ctx: &SkillRunContext,
+    job_dir: &Path,
+    req: &ChatRunRequest,
+    style_preset: &str,
+) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
+    tokio::fs::create_dir_all(job_dir).await?;
+
+    // Step 1: Ingest all local files + optional URL download
+    ctx.update_step("ingest", StepStatus::Working, 25, Some("Loading raw clips & media".into())).await;
+    let mut video_probes: Vec<VideoProbe> = Vec::new();
+    let mut audio_probe: Option<VideoProbe> = None;
+
+    for f in &req.local_files {
+        let p = PathBuf::from(f);
+        if p.exists() {
+            if let Ok(pr) = downloader::probe_media(&p).await {
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                if matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac") {
+                    audio_probe = Some(pr);
+                } else {
+                    video_probes.push(pr);
+                }
+            }
+        }
+    }
+
+    let url = req
+        .media_urls
+        .first()
+        .cloned()
+        .or_else(|| extract_first_url(&req.message));
+    if let Some(u) = url {
+        let dl_dir = job_dir.join("download");
+        let dl_path = downloader::download_url(&u, &dl_dir).await?;
+        let pr = downloader::probe_media(&dl_path).await?;
+        video_probes.push(pr);
+    }
+
+    if video_probes.is_empty() {
+        bail!("Attach at least one raw clip or paste a YouTube/Instagram URL to build a {} edit.", style_preset);
+    }
+
+    let primary_path = PathBuf::from(&video_probes[0].path);
+    ctx.update_step(
+        "ingest",
+        StepStatus::Done,
+        100,
+        Some(format!("{} video clip(s) ready", video_probes.len())),
+    )
+    .await;
+
+    // Step 2: Zero-token Rust Hero Clip Mining
+    ctx.update_step("mine", StepStatus::Working, 35, Some("Scanning drama, contrast & action peaks in Rust".into())).await;
+    let sheet = clip_miner::mine_hero_clips(&video_probes, 20).await?;
+    let compact_sheet = clip_miner::compact_shot_sheet_prompt(&sheet);
+    let est_tokens = (compact_sheet.len() / 4).max(1);
+    ctx.update_step(
+        "mine",
+        StepStatus::Done,
+        100,
+        Some(format!(
+            "{} hero moments mined (~{} tokens from {:.0}s)",
+            sheet.candidates.len(),
+            est_tokens,
+            sheet.total_source_sec
+        )),
+    )
+    .await;
+
+    // Step 3: Audio FFT BPM & Beat Drop detection
+    ctx.update_step("beats", StepStatus::Working, 45, Some("Running Rust FFT beat & drop detector".into())).await;
+    let audio_src = audio_probe
+        .as_ref()
+        .map(|p| PathBuf::from(&p.path))
+        .unwrap_or_else(|| primary_path.clone());
+    let audio_dur = audio_probe
+        .as_ref()
+        .map(|p| p.duration_sec)
+        .unwrap_or(video_probes[0].duration_sec);
+    let audio_analysis = audio::analyze_audio(&audio_src, audio_dur).await?;
+    ctx.update_step(
+        "beats",
+        StepStatus::Done,
+        100,
+        Some(format!("{:.1} BPM • {} beats", audio_analysis.bpm, audio_analysis.beats_sec.len())),
+    )
+    .await;
+
+    // Step 4: Token-Efficient AI Director Curation (~300 tokens!)
+    ctx.update_step("curate", StepStatus::Working, 50, Some("AI Director selecting hero cuts & pacing".into())).await;
+    let default_target_sec = match style_preset {
+        "horror_edit" => 20.0,
+        "dark_psychology" => 26.0,
+        "ai_pov" => 32.0,
+        _ => 22.0, // movie_edit sweet spot
+    };
+    let curated = crate::agent::runtime::curate_clip_sheet(
+        req,
+        &compact_sheet,
+        style_preset,
+        audio_analysis.bpm,
+        default_target_sec,
+        &ctx.config,
+        &ctx.job_id,
+        Some(&ctx.usage),
+    )
+    .await;
+    let director_used = curated.is_some();
+    ctx.update_step(
+        "curate",
+        StepStatus::Done,
+        100,
+        Some(if director_used {
+            "AI curated hero edit order".into()
+        } else {
+            "Ranked by Rust drama score".into()
+        }),
+    )
+    .await;
+
+    // Step 5: Assemble 9:16 60fps Timeline + Auto-SFX (A2) + Captions
+    ctx.update_step("assemble", StepStatus::Working, 60, Some("Assembling 9:16 sequence + Auto-SFX".into())).await;
+    let selected_indices = curated
+        .as_ref()
+        .map(|c| c.selected_indices.as_slice())
+        .filter(|s| !s.is_empty());
+    let target_sec = curated
+        .as_ref()
+        .and_then(|c| c.target_duration_sec)
+        .unwrap_or(default_target_sec)
+        .clamp(10.0, 55.0);
+
+    let effective_audio_probe = audio_probe.as_ref().or_else(|| {
+        if video_probes[0].has_audio {
+            Some(&video_probes[0])
+        } else {
+            None
+        }
+    });
+
+    let mut timeline = clip_miner::assemble_human_edit_from_sheet(
+        &sheet,
+        &video_probes,
+        effective_audio_probe,
+        Some(&audio_analysis),
+        style_preset,
+        selected_indices,
+        target_sec,
+    );
+
+    if let Some(plan) = &curated {
+        if let Some(name) = &plan.sequence_name {
+            if !name.trim().is_empty() {
+                timeline.name = name.trim().to_string();
+            }
+        }
+        if !plan.hook_captions.is_empty() {
+            let step_dur = (timeline.duration_sec / plan.hook_captions.len().max(1) as f64).min(3.0);
+            timeline.captions = plan
+                .hook_captions
+                .iter()
+                .enumerate()
+                .map(|(i, txt)| CaptionCue {
+                    index: i + 1,
+                    start_sec: (i as f64 * step_dur * 1000.0).round() / 1000.0,
+                    end_sec: (((i + 1) as f64 * step_dur).min(timeline.duration_sec) * 1000.0).round() / 1000.0,
+                    text: txt.clone(),
+                    style: Some(style_preset.to_string()),
+                })
+                .collect();
+        }
+    }
+
+    // Attach Auto-SFX track (A2)
+    let sfx_bank = sfx::ensure_sfx_bank(&ctx.project_root);
+    let (sfx_assets, sfx_track) = sfx::build_sfx_audio_track(&timeline, style_preset, &sfx_bank);
+    timeline.assets.extend(sfx_assets);
+    if let Some(track) = sfx_track {
+        timeline.audio_tracks.push(track);
+    }
+
+    // Extract keyframes for up to 12 V1 clips so the monitor filmstrip shows the curated shots
+    let kf_dir = job_dir.join("keyframes");
+    tokio::fs::create_dir_all(&kf_dir).await?;
+    let mut keyframe_urls = Vec::new();
+    if let Some(v1) = timeline.video_tracks.first() {
+        for (idx, clip) in v1.clips.iter().take(12).enumerate() {
+            if let Some(asset) = timeline.assets.iter().find(|a| a.id == clip.asset_id) {
+                let mid = (clip.source_in_sec + clip.source_out_sec) * 0.5;
+                let kf_file = format!("shot_{:03}.jpg", idx);
+                let kf_path = kf_dir.join(&kf_file);
+                let res = Command::new("ffmpeg")
+                    .args([
+                        "-y",
+                        "-v",
+                        "error",
+                        "-ss",
+                        &format!("{:.3}", mid),
+                        "-i",
+                        &asset.path,
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=360:-2",
+                        "-q:v",
+                        "5",
+                        &kf_path.to_string_lossy(),
+                    ])
+                    .output()
+                    .await;
+                if let Ok(o) = res {
+                    if o.status.success() && kf_path.exists() {
+                        keyframe_urls.push(format!("/api/jobs/{}/keyframes/{}", ctx.job_id, kf_file));
+                    }
+                }
+            }
+        }
+    }
+
+    ctx.update_step(
+        "assemble",
+        StepStatus::Done,
+        100,
+        Some(format!(
+            "{} cuts • {} audio tracks • 1080×1920 60fps",
+            timeline.video_tracks.first().map(|t| t.clips.len()).unwrap_or(0),
+            timeline.audio_tracks.len()
+        )),
+    )
+    .await;
+
+    // Step 6: Export Premiere XML + After Effects Bezier Speed-Ramp JSX + OTIO + SRT
+    ctx.update_step("export", StepStatus::Working, 75, Some("Compiling Premiere XML & After Effects JSX".into())).await;
+    let exports = write_all_exports(
+        &ctx.project_root,
+        job_dir,
+        &timeline,
+        style_preset,
+        Some(&primary_path),
+    )
+    .await?;
+    ctx.update_step("export", StepStatus::Done, 100, Some("Premiere + After Effects ready".into())).await;
+
+    let summary = serde_json::json!({
+        "style": style_preset,
+        "bpm": audio_analysis.bpm,
+        "beats": audio_analysis.beats_sec.len(),
+        "shots": timeline.video_tracks.first().map(|t| t.clips.len()).unwrap_or(0),
+        "hero_candidates_mined": sheet.candidates.len(),
+        "shot_sheet_tokens_est": est_tokens,
+        "duration_sec": timeline.duration_sec,
+        "resolution": format!("{}x{}", timeline.width, timeline.height),
+        "fps": timeline.fps,
+        "director_used": director_used,
+        "director_notes": curated.as_ref().and_then(|c| c.director_notes.clone()),
+        "keyframes": keyframe_urls,
+    });
+
+    let msg = format!(
+        "Built 9:16 60fps **{}** sequence (`{}`) from {:.0}s of raw footage using only ~{} Shot Sheet tokens! Includes Auto-SFX on A2, Premiere Pro `.xml`, and After Effects Bezier speed-ramp `.ae.jsx`.",
+        style_preset, timeline.name, sheet.total_source_sec, est_tokens
+    );
+
+    Ok((timeline, exports, summary, msg))
+}
+
 async fn run_external_or_storyboard_skill(
     ctx: &SkillRunContext,
     job_dir: &Path,
@@ -616,7 +910,7 @@ async fn run_external_or_storyboard_skill(
     .await;
 
     ctx.update_step("export", StepStatus::Working, 75, Some("Compiling Premiere XML, OTIO & SRT".into())).await;
-    let exports = write_all_exports(job_dir, &timeline, None).await?;
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, "match_cut", None).await?;
     ctx.update_step("export", StepStatus::Done, 100, Some("Premiere timeline ready".into())).await;
 
     let summary = serde_json::json!({
@@ -849,8 +1143,10 @@ pub fn extract_first_url(text: &str) -> Option<String> {
 }
 
 pub async fn write_all_exports(
+    project_root: &Path,
     job_dir: &Path,
     timeline: &TimelineIR,
+    style_preset: &str,
     preview_video: Option<&Path>,
 ) -> Result<JobExports> {
     let exp_dir = job_dir.join("exports");
@@ -863,16 +1159,20 @@ pub async fn write_all_exports(
         .collect();
 
     let xml_path = exp_dir.join(format!("{}.xml", safe_name));
+    let ae_jsx_path = exp_dir.join(format!("{}.ae.jsx", safe_name));
     let otio_path = exp_dir.join(format!("{}.otio", safe_name));
     let json_path = exp_dir.join(format!("{}.timeline.json", safe_name));
     let srt_path = exp_dir.join(format!("{}.srt", safe_name));
     let jsx_path = exp_dir.join(format!("{}.jsx", safe_name));
 
+    let sfx_bank = sfx::ensure_sfx_bank(project_root);
     let xml_str = fcp7_xml::export_fcp7_xml(timeline);
+    let ae_str = after_effects::export_after_effects_jsx(timeline, style_preset, &sfx_bank);
     let otio_str = otio::export_otio_json(timeline);
     let json_str = serde_json::to_string_pretty(timeline)?;
 
     tokio::fs::write(&xml_path, &xml_str).await?;
+    tokio::fs::write(&ae_jsx_path, &ae_str).await?;
     tokio::fs::write(&otio_path, &otio_str).await?;
     tokio::fs::write(&json_path, &json_str).await?;
 
@@ -890,6 +1190,7 @@ pub async fn write_all_exports(
 
     Ok(JobExports {
         premiere_xml: Some(xml_clean),
+        after_effects_jsx: Some(downloader::strip_win_prefix(&ae_jsx_path)),
         otio_json: Some(downloader::strip_win_prefix(&otio_path)),
         extendscript_jsx: Some(downloader::strip_win_prefix(&jsx_path)),
         captions_srt: srt_opt,
