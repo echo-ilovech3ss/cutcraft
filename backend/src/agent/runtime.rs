@@ -310,7 +310,10 @@ async fn call_agy_cli(
                 input_tokens: in_tok,
                 output_tokens: out_tok,
                 thinking_tokens: think_tok,
-                cache_read_tokens: v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0),
+                cache_read_tokens: v["usage"]["cache_read_tokens"]
+                    .as_u64()
+                    .or_else(|| v["usage"]["cache_read_input_tokens"].as_u64())
+                    .unwrap_or(0),
                 cache_write_tokens: 0,
                 cost_usd: cost,
                 resolved_model: Some(preset.model_name.clone()),
@@ -525,6 +528,7 @@ fn scrub_t3_sandbox_env(cmd: &mut Command) {
             "ANTIGRAVITY_SOURCE_METADATA",
             "ANTIGRAVITY_AGENTAPI_EXE",
             "AGY_ACP_FORCE_FILE_STORAGE",
+            "SSH_CONNECTION",
         ] {
             cmd.env_remove(key);
         }
@@ -889,10 +893,10 @@ pub async fn discover_remote_models(
                 }
             }
             Ok(vec![
-                "gemini-4-hydrogen".into(),
-                "gemini-4-neon".into(),
-                "gemini-3-pro".into(),
-                "claude-sonnet-4".into(),
+                "gemini-4-hydrogen-high".into(),
+                "gemini-4-hydrogen-xhigh".into(),
+                "gemini-4-hydrogen-medium".into(),
+                "gemini-4-hydrogen-low".into(),
             ])
         }
         ProviderKind::ClaudeCli => Ok(vec![
