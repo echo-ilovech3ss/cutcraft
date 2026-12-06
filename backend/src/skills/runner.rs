@@ -220,8 +220,8 @@ async fn run_reel_recreate(
     )
     .await;
 
-    // Step 6: Adding motion effects, transitions & multi-track layout
-    ctx.update_step("effects", StepStatus::Working, 60, Some("Applying Basic Motion keyframes & transitions".into())).await;
+    // Step 6: Adding motion effects, transitions & AI Director creative pass (for smart frontier models)
+    ctx.update_step("effects", StepStatus::Working, 45, Some("Applying Basic Motion keyframes & AI Director pass".into())).await;
     let analysis = ReferenceAnalysis {
         probe: probe.clone(),
         shots: shots.clone(),
@@ -239,16 +239,31 @@ async fn run_reel_recreate(
         sequence_name: seq_name,
         ..Default::default()
     };
-    let timeline = assembler::assemble_reel_recreate(&analysis, &replacement_probes, &opts);
+    let mut timeline = assembler::assemble_reel_recreate(&analysis, &replacement_probes, &opts);
+
+    let director_plan = crate::agent::runtime::direct_timeline(req, &analysis, &ctx.config).await;
+    let director_used = director_plan.is_some();
+    if let Some(plan) = &director_plan {
+        assembler::apply_director_plan(&mut timeline, plan);
+    }
+
     ctx.update_step(
         "effects",
         StepStatus::Done,
         100,
-        Some(format!(
-            "{} video tracks • {} markers",
-            timeline.video_tracks.len(),
-            timeline.markers.len()
-        )),
+        Some(if director_used {
+            format!(
+                "AI Director styled {} tracks • {} markers",
+                timeline.video_tracks.len(),
+                timeline.markers.len()
+            )
+        } else {
+            format!(
+                "{} video tracks • {} markers",
+                timeline.video_tracks.len(),
+                timeline.markers.len()
+            )
+        }),
     )
     .await;
 
@@ -257,14 +272,24 @@ async fn run_reel_recreate(
     let exports = write_all_exports(job_dir, &timeline, Some(&ref_path)).await?;
     ctx.update_step("captions", StepStatus::Done, 100, Some("Premiere timeline ready".into())).await;
 
+    let keyframe_urls: Vec<String> = shots
+        .iter()
+        .filter_map(|s| s.keyframe_path.as_deref())
+        .filter_map(|p| Path::new(p).file_name().map(|f| f.to_string_lossy().to_string()))
+        .map(|fname| format!("/api/jobs/{}/keyframes/{}", ctx.job_id, fname))
+        .collect();
+
     let summary = serde_json::json!({
         "bpm": audio_analysis.bpm,
         "shots": shots.len(),
         "beats": audio_analysis.beats_sec.len(),
-        "captions": captions.len(),
+        "captions": timeline.captions.len(),
         "duration_sec": probe.duration_sec,
         "resolution": format!("{}x{}", probe.width, probe.height),
         "fps": timeline.fps,
+        "director_used": director_used,
+        "director_notes": director_plan.as_ref().and_then(|d| d.director_notes.clone()),
+        "keyframes": keyframe_urls,
     });
 
     let msg = format!(

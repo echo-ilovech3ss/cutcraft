@@ -1,6 +1,8 @@
+use crate::agent::runtime::DirectorEditPlan;
 use crate::models::{
-    ClipItem, MediaAsset, MediaType, MotionTransform, ReferenceAnalysis, ScalarKeyframe,
-    TimelineIR, TimelineMarker, Track, TransitionItem, TransitionKind, VideoProbe,
+    CaptionCue, ClipItem, MediaAsset, MediaType, MotionTransform, PositionKeyframe,
+    ReferenceAnalysis, ScalarKeyframe, TimelineIR, TimelineMarker, Track, TransitionItem,
+    TransitionKind, VideoProbe,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -480,3 +482,131 @@ pub fn normalize_fps(fps: f64) -> f64 {
 pub fn is_ntsc(fps: f64) -> bool {
     (fps - 23.976).abs() < 0.05 || (fps - 29.97).abs() < 0.05 || (fps - 59.94).abs() < 0.05
 }
+
+/// Applies creative edits from a frontier LLM `DirectorEditPlan` onto a compiled `TimelineIR`
+/// while preserving frame-accurate boundaries and Premiere XML validity.
+pub fn apply_director_plan(tl: &mut TimelineIR, plan: &DirectorEditPlan) {
+    if let Some(name) = &plan.sequence_name {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            tl.name = trimmed.to_string();
+        }
+    }
+
+    if let Some(notes) = &plan.director_notes {
+        tl.metadata
+            .insert("director_notes".to_string(), serde_json::json!(notes));
+    }
+
+    if let Some(v1) = tl.video_tracks.first_mut() {
+        for ov in &plan.shot_overrides {
+            if let Some(clip) = v1.clips.get_mut(ov.shot_index) {
+                if let Some(label) = &ov.clip_label {
+                    if !label.trim().is_empty() {
+                        clip.name = label.trim().to_string();
+                    }
+                }
+                if let Some(comment) = &ov.comment {
+                    clip.notes = Some(comment.clone());
+                }
+
+                let dur = (clip.end_sec - clip.start_sec).max(0.1);
+                let s0 = ov.start_scale.unwrap_or(100.0).clamp(50.0, 250.0);
+                let s1 = ov.end_scale.unwrap_or(108.0).clamp(50.0, 250.0);
+
+                if let Some(preset) = ov.motion_preset.as_deref() {
+                    clip.motion = Some(match preset {
+                        "zoom_in" => MotionTransform {
+                            scale: s0,
+                            center_x: 0.0,
+                            center_y: 0.0,
+                            rotation: 0.0,
+                            scale_keyframes: vec![
+                                ScalarKeyframe { time_sec: 0.0, value: s0 },
+                                ScalarKeyframe { time_sec: dur, value: s1.max(s0 + 6.0) },
+                            ],
+                            position_keyframes: Vec::new(),
+                        },
+                        "zoom_out" => MotionTransform {
+                            scale: s0.max(110.0),
+                            center_x: 0.0,
+                            center_y: 0.0,
+                            rotation: 0.0,
+                            scale_keyframes: vec![
+                                ScalarKeyframe { time_sec: 0.0, value: s0.max(110.0) },
+                                ScalarKeyframe { time_sec: dur, value: 100.0 },
+                            ],
+                            position_keyframes: Vec::new(),
+                        },
+                        "punch_in" => MotionTransform {
+                            scale: 104.0,
+                            center_x: 0.0,
+                            center_y: 0.0,
+                            rotation: 0.0,
+                            scale_keyframes: vec![
+                                ScalarKeyframe { time_sec: 0.0, value: 114.0 },
+                                ScalarKeyframe { time_sec: (dur * 0.22).min(0.18), value: 102.0 },
+                            ],
+                            position_keyframes: Vec::new(),
+                        },
+                        "pan_left" | "pan_right" => {
+                            let dir = if preset == "pan_left" { -0.04 } else { 0.04 };
+                            MotionTransform {
+                                scale: 108.0,
+                                center_x: -dir,
+                                center_y: 0.0,
+                                rotation: 0.0,
+                                scale_keyframes: Vec::new(),
+                                position_keyframes: vec![
+                                    PositionKeyframe { time_sec: 0.0, x: -dir, y: 0.0 },
+                                    PositionKeyframe { time_sec: dur, x: dir, y: 0.0 },
+                                ],
+                            }
+                        }
+                        _ => MotionTransform {
+                            scale: s0,
+                            center_x: 0.0,
+                            center_y: 0.0,
+                            rotation: 0.0,
+                            scale_keyframes: Vec::new(),
+                            position_keyframes: Vec::new(),
+                        },
+                    });
+                }
+
+                if let Some(tr) = ov.transition.as_deref() {
+                    let kind = match tr {
+                        "cross_dissolve" => Some(TransitionKind::CrossDissolve),
+                        "dip_to_black" => Some(TransitionKind::DipToBlack),
+                        _ => None,
+                    };
+                    if let Some(k) = kind {
+                        let half = 0.14;
+                        v1.transitions.push(TransitionItem {
+                            kind: k,
+                            start_sec: (clip.start_sec - half).max(0.0),
+                            end_sec: (clip.start_sec + half).min(tl.duration_sec),
+                            alignment: "center".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if !plan.refined_captions.is_empty() {
+        tl.captions = plan
+            .refined_captions
+            .iter()
+            .enumerate()
+            .map(|(i, c)| CaptionCue {
+                index: i + 1,
+                start_sec: c.start_sec.max(0.0),
+                end_sec: c.end_sec.max(c.start_sec + 0.15),
+                text: c.text.clone(),
+                style: Some("reel_bold_center".to_string()),
+            })
+            .collect();
+    }
+}
+

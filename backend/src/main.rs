@@ -78,6 +78,8 @@ async fn main() -> anyhow::Result<()> {
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/config", get(get_config).post(update_config))
+        .route("/api/models/test", post(test_model_endpoint))
+        .route("/api/models/discover", post(discover_models_endpoint))
         .route("/api/skills", get(list_skills))
         .route("/api/skills/reload", post(reload_skills))
         .route("/api/skills/add-path", post(add_skill_path))
@@ -86,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/jobs/run", post(run_job))
         .route("/api/jobs/{id}", get(get_job))
         .route("/api/jobs/{id}/download/{kind}", get(download_export))
+        .route("/api/jobs/{id}/keyframes/{filename}", get(serve_keyframe))
         .route("/api/jobs/{id}/send-to-premiere", post(send_to_premiere))
         .route("/api/premiere/status", get(premiere_status))
         .route("/ws/jobs/{id}", get(ws_job_stream))
@@ -155,6 +158,73 @@ async fn update_config(
     let refreshed = skills::loader::discover_skills(&state.project_root, &new_cfg.extra_skill_dirs);
     *state.skills.write().await = refreshed;
     Ok(Json(new_cfg))
+}
+
+#[derive(Deserialize)]
+struct TestModelReq {
+    preset: config::ModelPreset,
+    #[serde(default)]
+    fallback_api_key: String,
+}
+
+async fn test_model_endpoint(
+    State(state): State<AppState>,
+    Json(body): Json<TestModelReq>,
+) -> Json<agent::runtime::ConnectionTestResult> {
+    let cfg = state.config.read().await;
+    let key = if !body.preset.api_key.trim().is_empty() {
+        body.preset.api_key.trim().to_string()
+    } else if !body.fallback_api_key.trim().is_empty() {
+        body.fallback_api_key.trim().to_string()
+    } else {
+        cfg.api_key.trim().to_string()
+    };
+    Json(agent::runtime::test_model_connection(&body.preset, &key).await)
+}
+
+#[derive(Deserialize)]
+struct DiscoverModelsReq {
+    provider_kind: config::ProviderKind,
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+}
+
+async fn discover_models_endpoint(
+    State(state): State<AppState>,
+    Json(body): Json<DiscoverModelsReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let cfg = state.config.read().await;
+    let key = if !body.api_key.trim().is_empty() {
+        body.api_key.trim().to_string()
+    } else {
+        cfg.api_key.trim().to_string()
+    };
+    let models = agent::runtime::discover_remote_models(&body.provider_kind, &body.base_url, &key)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "models": models })))
+}
+
+async fn serve_keyframe(
+    State(state): State<AppState>,
+    AxumPath((id, filename)): AxumPath<(String, String)>,
+) -> Result<Response, StatusCode> {
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let path = state
+        .project_root
+        .join("data")
+        .join("jobs")
+        .join(&id)
+        .join("keyframes")
+        .join(&filename);
+    let bytes = tokio::fs::read(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp = bytes.into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    Ok(resp)
 }
 
 async fn list_skills(State(state): State<AppState>) -> Json<Vec<SkillManifest>> {
@@ -352,8 +422,10 @@ async fn download_export(
     let mut resp = bytes.into_response();
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-    if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", fname)) {
-        resp.headers_mut().insert(header::CONTENT_DISPOSITION, cd);
+    if kind != "preview_video" && kind != "video" {
+        if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", fname)) {
+            resp.headers_mut().insert(header::CONTENT_DISPOSITION, cd);
+        }
     }
     Ok(resp)
 }

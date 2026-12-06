@@ -1,20 +1,15 @@
-// Exact TypeScript mirrors of backend/src/models.rs, config.rs, and exporters/premiere_bridge.rs
-
 export type MediaType = 'video' | 'audio' | 'image' | 'placeholder';
+export type TransitionKind = 'cross_dissolve' | 'dip_to_black' | 'whip_flash';
+export type StepStatus = 'waiting' | 'working' | 'done' | 'skipped' | 'failed';
+export type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
 
-export interface MediaAsset {
-  id: string;
-  name: string;
-  path: string;
-  media_type: MediaType;
-  duration_sec: number;
-  fps: number;
-  width: number;
-  height: number;
-  has_audio: boolean;
-  sample_rate: number;
-  audio_channels: number;
-}
+export type ProviderKind =
+  | 'openai_compatible'
+  | 'anthropic'
+  | 'gemini'
+  | 'deterministic';
+
+export type IntelligenceMode = 'director' | 'router' | 'off';
 
 export interface ScalarKeyframe {
   time_sec: number;
@@ -36,6 +31,20 @@ export interface MotionTransform {
   position_keyframes: PositionKeyframe[];
 }
 
+export interface MediaAsset {
+  id: string;
+  name: string;
+  path: string;
+  media_type: MediaType;
+  duration_sec: number;
+  fps: number;
+  width: number;
+  height: number;
+  has_audio: boolean;
+  sample_rate: number;
+  audio_channels: number;
+}
+
 export interface ClipItem {
   id: string;
   name: string;
@@ -45,15 +54,13 @@ export interface ClipItem {
   source_in_sec: number;
   source_out_sec: number;
   speed: number;
-  motion: MotionTransform | null;
-  opacity: number | null;
-  volume_db: number | null;
-  label: string | null;
-  notes: string | null;
-  linked_clip_id: string | null;
+  motion?: MotionTransform | null;
+  opacity?: number | null;
+  volume_db?: number | null;
+  label?: string | null;
+  notes?: string | null;
+  linked_clip_id?: string | null;
 }
-
-export type TransitionKind = 'cross_dissolve' | 'dip_to_black' | 'whip_flash';
 
 export interface TransitionItem {
   kind: TransitionKind;
@@ -74,7 +81,7 @@ export interface CaptionCue {
   start_sec: number;
   end_sec: number;
   text: string;
-  style: string | null;
+  style?: string | null;
 }
 
 export interface TimelineMarker {
@@ -114,72 +121,35 @@ export interface VideoProbe {
   codec: string;
 }
 
-export interface ShotSegment {
-  index: number;
-  start_sec: number;
-  end_sec: number;
-  duration_sec: number;
-  motion_type: string;
-  avg_motion: number;
-  framing: string;
-  keyframe_path: string | null;
-  description: string | null;
-}
-
-export interface TimeInterval {
-  start_sec: number;
-  end_sec: number;
-}
-
-export interface AudioAnalysis {
-  bpm: number;
-  beats_sec: number[];
-  strong_onsets_sec: number[];
-  speech_segments: TimeInterval[];
-  silence_segments: TimeInterval[];
-  duration_sec: number;
-}
-
-export interface ReferenceAnalysis {
-  probe: VideoProbe;
-  shots: ShotSegment[];
-  audio: AudioAnalysis;
-  captions: CaptionCue[];
-}
-
 export interface SkillManifest {
   id: string;
   name: string;
   slash_command: string;
   description: string;
   category: string;
-  builtin_pipeline: string | null;
-  entry_script: string | null;
+  builtin_pipeline?: string | null;
+  entry_script?: string | null;
   templates: string[];
   tags: string[];
   source_dir: string;
   instructions_markdown: string;
 }
 
-export type StepStatus = 'waiting' | 'working' | 'done' | 'skipped' | 'failed';
-
 export interface WorkflowStep {
   id: string;
   label: string;
   status: StepStatus;
   progress_pct: number;
-  detail: string | null;
+  detail?: string | null;
 }
 
-export type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
-
 export interface JobExports {
-  premiere_xml: string | null;
-  otio_json: string | null;
-  extendscript_jsx: string | null;
-  captions_srt: string | null;
-  timeline_json: string | null;
-  preview_video: string | null;
+  premiere_xml?: string | null;
+  otio_json?: string | null;
+  extendscript_jsx?: string | null;
+  captions_srt?: string | null;
+  timeline_json?: string | null;
+  preview_video?: string | null;
 }
 
 export interface JobState {
@@ -194,18 +164,18 @@ export interface JobState {
   elapsed_sec: number;
   steps: WorkflowStep[];
   assistant_message: string;
-  error: string | null;
-  timeline: TimelineIR | null;
-  exports: JobExports | null;
-  analysis_summary: Record<string, unknown> | null;
+  error?: string | null;
+  timeline?: TimelineIR | null;
+  exports?: JobExports | null;
+  analysis_summary?: Record<string, unknown> | null;
 }
 
 export interface ChatRunRequest {
   message: string;
   skill_id?: string | null;
   model?: string | null;
-  media_urls?: string[];
-  local_files?: string[];
+  media_urls: string[];
+  local_files: string[];
   options?: Record<string, unknown>;
 }
 
@@ -213,8 +183,12 @@ export interface ModelPreset {
   id: string;
   label: string;
   provider: string;
+  provider_kind: ProviderKind;
   base_url: string;
   model_name: string;
+  api_key: string;
+  intelligence_mode: IntelligenceMode;
+  supports_vision: boolean;
   supports_tools: boolean;
   note: string;
 }
@@ -233,16 +207,24 @@ export interface AppConfig {
 
 export interface BridgeStatus {
   connected_clients: number;
-  last_event: string | null;
+  last_event?: string | null;
 }
 
 export interface SendToPremiereResponse {
   sent_to_clients: number;
   xml_path: string;
-  srt_path: string | null;
+  srt_path?: string | null;
   message: string;
 }
 
-export interface UploadResponse {
-  files: VideoProbe[];
+export interface ConnectionTestResult {
+  ok: boolean;
+  latency_ms: number;
+  reply?: string | null;
+  error?: string | null;
 }
+
+export type SelectedTimelineItem =
+  | { kind: 'clip'; trackName: string; clip: ClipItem }
+  | { kind: 'caption'; caption: CaptionCue }
+  | { kind: 'marker'; marker: TimelineMarker };

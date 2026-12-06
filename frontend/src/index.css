@@ -3,16 +3,46 @@
 @layer base {
   :root {
     color-scheme: dark;
+    --bg-chassis: #141517;
+    --bg-deck: #1C1E21;
+    --bg-well: #101113;
+    --rail: #2B2E33;
+    --rail-strong: #3A3E45;
+    --ink: #E8E6E1;
+    --ink-muted: #93979F;
+    --ink-dim: #666B73;
+    --amber: #E5A00D;
+    --amber-soft: rgba(229, 160, 13, 0.14);
+    --track-v1: #3B6E8C;
+    --track-v2: #7A5C8F;
+    --track-a1: #3F7D58;
+    --track-cap: #A87932;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--bg-chassis);
+    color: var(--ink);
+    font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2c3144 transparent;
+    scrollbar-color: #2f333a transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
   }
 
   *::-webkit-scrollbar-track {
@@ -20,15 +50,34 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #2c3144;
-    border-radius: 999px;
+    background-color: #2f333a;
+    border-radius: 2px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #3f4660;
+    background-color: #464b55;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Subtle broadcast reference grid inside empty monitor well */
+.monitor-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Waveform hatch pattern for audio track clips */
+.audio-wave-pattern {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(232, 230, 225, 0.18) 0px,
+    rgba(232, 230, 225, 0.18) 1px,
+    transparent 1px,
+    transparent 4px
+  );
 }

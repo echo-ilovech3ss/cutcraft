@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Cpu, Settings2, Sparkles } from 'lucide-react';
-import type { AppConfig, ModelPreset } from '../types';
+import { SlidersHorizontal, Radio, Film, Sparkles, Cpu } from 'lucide-react';
+import type { AppConfig, BridgeStatus, JobState } from '../types';
 
 interface TopBarProps {
   config: AppConfig | null;
+  activeJob: JobState | null;
+  bridgeStatus: BridgeStatus;
   savingModel: boolean;
   onSelectModel: (modelId: string) => void;
   onOpenSettings: () => void;
@@ -11,118 +12,99 @@ interface TopBarProps {
 
 export function TopBar({
   config,
+  activeJob,
+  bridgeStatus,
   savingModel,
   onSelectModel,
   onOpenSettings,
 }: TopBarProps) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
-
-  const models: ModelPreset[] = config?.models ?? [];
-  const active =
-    models.find((m) => m.id === config?.active_model_id) ?? models[0] ?? null;
+  const activePreset = config?.models.find((m) => m.id === config.active_model_id);
+  const tl = activeJob?.timeline;
+  const premiereOnline = bridgeStatus.connected_clients > 0;
 
   return (
-    <header className="h-14 shrink-0 px-5 border-b border-[#1f2330] bg-[#0e1016]/95 backdrop-blur flex items-center justify-between gap-4 z-20">
+    <header className="h-11 shrink-0 bg-[#181A1D] border-b border-[#2B2E33] px-3 flex items-center justify-between gap-3 select-none">
+      {/* Left: Brand & Active Sequence */}
       <div className="flex items-center gap-3 min-w-0">
-        {/* Model Selector Dropdown */}
-        <div className="relative" ref={menuRef}>
-          <button
-            onClick={() => setOpen((v) => !v)}
-            disabled={!config || savingModel}
-            className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#151823] hover:bg-[#1a1f2e] border border-[#262c3f] transition-colors cursor-pointer disabled:opacity-60"
-          >
-            <div className="w-5 h-5 rounded bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center">
-              {active?.id === 'deterministic-rust' ? (
-                <Cpu className="w-3 h-3 text-orange-400" />
-              ) : (
-                <Sparkles className="w-3 h-3 text-indigo-400" />
-              )}
-            </div>
-            <div className="text-left">
-              <div className="text-xs font-medium text-zinc-100 leading-tight max-w-[240px] truncate">
-                {active ? active.label : 'Loading engine...'}
-              </div>
-              {active && (
-                <div className="text-[10px] text-zinc-500 leading-tight">
-                  {active.provider}
-                </div>
-              )}
-            </div>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
-                open ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
+        <div className="flex items-center gap-2 pr-3 border-r border-[#2B2E33]">
+          <span className="w-2 h-2 rounded-full bg-[#E5A00D]" />
+          <span className="text-[13px] font-semibold tracking-tight text-[#E8E6E1]">
+            CutCraft
+          </span>
+        </div>
 
-          {open && models.length > 0 && (
-            <div className="absolute left-0 mt-2 w-[360px] rounded-xl bg-[#141722] border border-[#293045] shadow-2xl shadow-black/60 p-1.5 z-50">
-              <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                Planner & Engine Model
-              </div>
-              <div className="space-y-1">
-                {models.map((preset) => {
-                  const isActive = preset.id === active?.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      onClick={() => {
-                        setOpen(false);
-                        if (!isActive) {
-                          onSelectModel(preset.id);
-                        }
-                      }}
-                      className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer flex items-start justify-between gap-2 ${
-                        isActive
-                          ? 'bg-indigo-500/15 border border-indigo-500/40'
-                          : 'border border-transparent hover:bg-[#1c2130]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-medium text-zinc-100 truncate">
-                            {preset.label}
-                          </span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#0d0f16] border border-[#252b3d] text-zinc-400 shrink-0">
-                            {preset.provider}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
-                          {preset.note}
-                        </p>
-                      </div>
-                      {isActive && (
-                        <Check className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        <div className="flex items-center gap-2 min-w-0 text-xs text-[#93979F]">
+          <Film className="w-3.5 h-3.5 text-[#666B73] shrink-0" />
+          <span className="truncate text-[#E8E6E1] font-medium">
+            {tl ? tl.name : 'Untitled sequence'}
+          </span>
+          {tl && (
+            <span className="font-mono text-[11px] text-[#93979F] tabular-nums hidden sm:inline">
+              {tl.width}×{tl.height} {tl.fps.toFixed(0)}fps
+            </span>
           )}
         </div>
       </div>
 
-      {/* Right actions */}
+      {/* Right: Any-Model Switcher + Endpoints + Premiere Bridge */}
       <div className="flex items-center gap-2">
+        <div className="flex items-center bg-[#141517] border border-[#2B2E33] rounded-[3px] h-7 px-2 gap-1.5">
+          {activePreset?.intelligence_mode === 'director' ? (
+            <Sparkles className="w-3 h-3 text-[#E5A00D] shrink-0" />
+          ) : (
+            <Cpu className="w-3 h-3 text-[#93979F] shrink-0" />
+          )}
+          <select
+            aria-label="Active AI model"
+            value={config?.active_model_id ?? ''}
+            disabled={!config || savingModel}
+            onChange={(e) => onSelectModel(e.target.value)}
+            className="bg-transparent text-xs text-[#E8E6E1] focus:outline-none cursor-pointer max-w-[230px] truncate"
+          >
+            {(config?.models ?? []).map((m) => (
+              <option key={m.id} value={m.id} className="bg-[#1C1E21] text-[#E8E6E1]">
+                {m.label}
+              </option>
+            ))}
+          </select>
+          {activePreset && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-[#22252A] text-[#93979F] hidden md:inline">
+              {activePreset.intelligence_mode === 'director'
+                ? 'Director'
+                : activePreset.intelligence_mode === 'router'
+                  ? 'Router'
+                  : 'Rust'}
+            </span>
+          )}
+        </div>
+
         <button
           onClick={onOpenSettings}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#151823] hover:bg-[#1c2030] border border-[#262c3f] text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
+          className="h-7 px-2.5 rounded-[3px] bg-[#1C1E21] hover:bg-[#25282D] border border-[#2B2E33] text-xs text-[#E8E6E1] flex items-center gap-1.5 transition-colors cursor-pointer"
         >
-          <Settings2 className="w-3.5 h-3.5 text-zinc-400" />
-          <span>Settings</span>
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[#93979F]" />
+          <span>Models & APIs</span>
         </button>
+
+        <div
+          title={
+            premiereOnline
+              ? `Premiere Pro UXP connected (${bridgeStatus.connected_clients})`
+              : 'Premiere Pro UXP plugin offline — XML export still works anytime'
+          }
+          className={`h-7 px-2 rounded-[3px] border text-[11px] flex items-center gap-1.5 ${
+            premiereOnline
+              ? 'bg-[#3F7D58]/15 border-[#3F7D58]/40 text-[#9AD4AF]'
+              : 'bg-[#141517] border-[#2B2E33] text-[#93979F]'
+          }`}
+        >
+          <Radio
+            className={`w-3 h-3 ${premiereOnline ? 'text-[#5DC284]' : 'text-[#666B73]'}`}
+          />
+          <span className="hidden lg:inline">
+            {premiereOnline ? 'Premiere live' : 'Premiere XML'}
+          </span>
+        </div>
       </div>
     </header>
   );

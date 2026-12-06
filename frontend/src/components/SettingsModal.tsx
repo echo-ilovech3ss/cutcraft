@@ -1,277 +1,578 @@
 import { useEffect, useState } from 'react';
-import { Folder, KeyRound, Plus, Save, Server, Trash2, X } from 'lucide-react';
-import type { AppConfig } from '../types';
+import {
+  X,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  RefreshCw,
+  Zap,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import { api } from '../api';
+import type {
+  AppConfig,
+  ConnectionTestResult,
+  IntelligenceMode,
+  ModelPreset,
+  ProviderKind,
+} from '../types';
 
 interface SettingsModalProps {
   open: boolean;
   config: AppConfig | null;
   onClose: () => void;
-  onSave: (updated: AppConfig) => Promise<void>;
+  onSave: (cfg: AppConfig) => Promise<void>;
 }
 
 export function SettingsModal({ open, config, onClose, onSave }: SettingsModalProps) {
-  const [draft, setDraft] = useState<AppConfig | null>(config);
-  const [newSkillDir, setNewSkillDir] = useState('');
+  const [draft, setDraft] = useState<AppConfig | null>(null);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [section, setSection] = useState<'models' | 'audio_skills'>('models');
+  const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && config) {
-      setDraft(structuredClone(config));
-      setError(null);
-      setNewSkillDir('');
+      const cloned: AppConfig = JSON.parse(JSON.stringify(config));
+      setDraft(cloned);
+      setSelectedId(cloned.active_model_id || cloned.models[0]?.id || '');
+      setTestResult(null);
+      setDiscoveredModels([]);
+      setDiscoverError(null);
     }
   }, [open, config]);
 
   if (!open || !draft) return null;
 
-  const activeIdx = Math.max(
-    0,
-    draft.models.findIndex((m) => m.id === draft.active_model_id)
-  );
-  const activeModel = draft.models[activeIdx];
+  const selectedModel =
+    draft.models.find((m) => m.id === selectedId) ?? draft.models[0] ?? null;
 
-  const updateActiveModelField = (field: 'base_url' | 'model_name', value: string) => {
-    const nextModels = draft.models.map((m, idx) =>
-      idx === activeIdx ? { ...m, [field]: value } : m
-    );
-    setDraft({ ...draft, models: nextModels });
-  };
-
-  const addExtraDir = () => {
-    const trimmed = newSkillDir.trim();
-    if (!trimmed) return;
-    if (!draft.extra_skill_dirs.includes(trimmed)) {
-      setDraft({
-        ...draft,
-        extra_skill_dirs: [...draft.extra_skill_dirs, trimmed],
-      });
-    }
-    setNewSkillDir('');
-  };
-
-  const removeExtraDir = (dir: string) => {
+  const updateSelectedModel = (patch: Partial<ModelPreset>) => {
+    if (!selectedModel) return;
     setDraft({
       ...draft,
-      extra_skill_dirs: draft.extra_skill_dirs.filter((d) => d !== dir),
+      models: draft.models.map((m) =>
+        m.id === selectedModel.id ? { ...m, ...patch } : m
+      ),
     });
+    setTestResult(null);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAddCustomModel = () => {
+    const id = `custom-${Date.now().toString(36)}`;
+    const created: ModelPreset = {
+      id,
+      label: 'Custom API Model',
+      provider: 'Custom Endpoint',
+      provider_kind: 'openai_compatible',
+      base_url: 'https://api.openai.com/v1',
+      model_name: 'gpt-4.1',
+      api_key: '',
+      intelligence_mode: 'director',
+      supports_vision: true,
+      supports_tools: true,
+      note: 'Custom endpoint in Director mode',
+    };
+    setDraft({
+      ...draft,
+      active_model_id: id,
+      models: [created, ...draft.models],
+    });
+    setSelectedId(id);
+    setTestResult(null);
+    setDiscoveredModels([]);
+  };
+
+  const handleDeleteModel = (id: string) => {
+    if (draft.models.length <= 1) return;
+    const remaining = draft.models.filter((m) => m.id !== id);
+    const nextActive =
+      draft.active_model_id === id ? remaining[0].id : draft.active_model_id;
+    setDraft({
+      ...draft,
+      active_model_id: nextActive,
+      models: remaining,
+    });
+    setSelectedId(remaining[0].id);
+  };
+
+  const handleTest = async () => {
+    if (!selectedModel) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.testModel(selectedModel, draft.api_key);
+      setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        latency_ms: 0,
+        error: err instanceof Error ? err.message : 'Connection failed',
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleDiscover = async () => {
+    if (!selectedModel) return;
+    setDiscovering(true);
+    setDiscoverError(null);
+    try {
+      const key = selectedModel.api_key.trim() || draft.api_key.trim();
+      const res = await api.discoverModels(
+        selectedModel.provider_kind,
+        selectedModel.base_url,
+        key
+      );
+      setDiscoveredModels(res.models);
+      if (res.models.length === 0) {
+        setDiscoverError('Endpoint returned 0 models.');
+      }
+    } catch (err) {
+      setDiscoverError(err instanceof Error ? err.message : 'Failed to fetch models');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleSave = async () => {
     setSaving(true);
-    setError(null);
     try {
       await onSave(draft);
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save configuration');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#131620] border border-[#272d40] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        <div className="px-5 py-4 border-b border-[#222738] flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Engine & Model Settings</h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Configure LLM endpoint, API key, Whisper transcription, and skill folders.
-            </p>
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div className="w-full max-w-4xl h-[600px] max-h-[90vh] bg-[#181A1D] border border-[#32363D] rounded-[4px] flex flex-col overflow-hidden shadow-2xl">
+        {/* Header */}
+        <div className="h-11 shrink-0 px-4 border-b border-[#2B2E33] flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <span className="text-sm font-semibold text-[#E8E6E1]">
+              Models, endpoints & skills
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setSection('models')}
+                className={`h-7 px-2.5 rounded-[2px] text-xs cursor-pointer ${
+                  section === 'models'
+                    ? 'bg-[#25282E] text-[#E8E6E1]'
+                    : 'text-[#93979F] hover:text-[#E8E6E1]'
+                }`}
+              >
+                AI Models & APIs
+              </button>
+              <button
+                onClick={() => setSection('audio_skills')}
+                className={`h-7 px-2.5 rounded-[2px] text-xs cursor-pointer ${
+                  section === 'audio_skills'
+                    ? 'bg-[#25282E] text-[#E8E6E1]'
+                    : 'text-[#93979F] hover:text-[#E8E6E1]'
+                }`}
+              >
+                Whisper & Skill folders
+              </button>
+            </div>
           </div>
+
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-[#1e2333] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+            className="p-1 text-[#93979F] hover:text-[#E8E6E1] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5 overflow-y-auto">
-          {error && (
-            <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
-              {error}
+        {/* Body */}
+        {section === 'models' ? (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Left Model List */}
+            <div className="w-64 shrink-0 border-r border-[#2B2E33] flex flex-col bg-[#141517]">
+              <div className="p-2.5 border-b border-[#2B2E33]">
+                <button
+                  onClick={handleAddCustomModel}
+                  className="w-full h-8 px-2.5 rounded-[3px] bg-[#E5A00D] hover:bg-[#F0AE24] text-[#141517] font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add custom endpoint</span>
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                {draft.models.map((m) => {
+                  const isSel = selectedModel?.id === m.id;
+                  const isActive = draft.active_model_id === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => {
+                        setSelectedId(m.id);
+                        setTestResult(null);
+                        setDiscoveredModels([]);
+                        setDiscoverError(null);
+                      }}
+                      className={`w-full text-left px-2.5 py-2 rounded-[3px] border cursor-pointer transition-colors ${
+                        isSel
+                          ? 'bg-[#22252A] border-[#3A3E45] text-[#E8E6E1]'
+                          : 'border-transparent hover:bg-[#1C1E21] text-[#93979F]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-medium truncate">{m.label}</span>
+                        {isActive && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#E5A00D] shrink-0" />
+                        )}
+                      </div>
+                      <span className="block font-mono text-[10px] text-[#666B73] truncate mt-0.5">
+                        {m.model_name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          )}
 
-          {/* Active Model LLM Settings */}
-          {activeModel && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
-                <Server className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Active Model: {activeModel.label}</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">
-                    LLM Base URL
-                  </label>
-                  <input
-                    type="text"
-                    value={activeModel.base_url}
-                    onChange={(e) => updateActiveModelField('base_url', e.target.value)}
-                    placeholder="http://127.0.0.1:11434/v1"
-                    className="w-full rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
-                  />
+            {/* Right Endpoint Configurator */}
+            {selectedModel && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#2B2E33]">
+                  <div>
+                    <h3 className="text-sm font-medium text-[#E8E6E1]">
+                      {selectedModel.label}
+                    </h3>
+                    <p className="text-[11px] text-[#93979F]">
+                      Supports OpenAI-compatible APIs, Anthropic Messages, Google Gemini, OpenRouter, Groq, DeepSeek, Ollama, LM Studio, or any custom proxy.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() =>
+                        setDraft({ ...draft, active_model_id: selectedModel.id })
+                      }
+                      disabled={draft.active_model_id === selectedModel.id}
+                      className="h-7 px-2.5 rounded-[2px] bg-[#22252A] hover:bg-[#2D3138] disabled:opacity-40 border border-[#32363D] text-[#E8E6E1] cursor-pointer"
+                    >
+                      {draft.active_model_id === selectedModel.id
+                        ? 'Active model'
+                        : 'Set active'}
+                    </button>
+                    {draft.models.length > 1 && (
+                      <button
+                        onClick={() => handleDeleteModel(selectedModel.id)}
+                        title="Delete preset"
+                        className="h-7 w-7 rounded-[2px] hover:bg-[#E06C75]/20 text-[#93979F] hover:text-[#E06C75] flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">
-                    Model Identifier
-                  </label>
-                  <input
-                    type="text"
-                    value={activeModel.model_name}
-                    onChange={(e) => updateActiveModelField('model_name', e.target.value)}
-                    placeholder="qwen4:35b-a3b"
-                    className="w-full rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 mb-1">
-                  <KeyRound className="w-3 h-3" />
-                  <span>LLM API Key (optional for local Ollama / LM Studio)</span>
-                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-[#93979F]">Display name</span>
+                    <input
+                      value={selectedModel.label}
+                      onChange={(e) => updateSelectedModel({ label: e.target.value })}
+                      className="w-full h-8 px-2.5 bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-[#93979F]">API protocol</span>
+                    <select
+                      value={selectedModel.provider_kind}
+                      onChange={(e) =>
+                        updateSelectedModel({
+                          provider_kind: e.target.value as ProviderKind,
+                        })
+                      }
+                      className="w-full h-8 px-2 bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                    >
+                      <option value="openai_compatible">
+                        OpenAI-compatible (OpenAI, OpenRouter, DeepSeek, Groq, Local, Proxy)
+                      </option>
+                      <option value="anthropic">Anthropic native (/v1/messages)</option>
+                      <option value="gemini">Google Gemini native (generateContent)</option>
+                      <option value="deterministic">Deterministic Rust (No LLM)</option>
+                    </select>
+                  </label>
+                </div>
+
+                {selectedModel.provider_kind !== 'deterministic' && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="space-y-1">
+                        <span className="text-[#93979F]">Base URL</span>
+                        <input
+                          value={selectedModel.base_url}
+                          onChange={(e) =>
+                            updateSelectedModel({ base_url: e.target.value })
+                          }
+                          placeholder="https://openrouter.ai/api/v1"
+                          className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                        />
+                      </label>
+
+                      <label className="space-y-1">
+                        <span className="text-[#93979F]">API key (stored locally)</span>
+                        <div className="relative">
+                          <input
+                            type={showKey ? 'text' : 'password'}
+                            value={selectedModel.api_key}
+                            onChange={(e) =>
+                              updateSelectedModel({ api_key: e.target.value })
+                            }
+                            placeholder="sk-... (leave blank if local or using global key)"
+                            className="w-full h-8 pl-2.5 pr-8 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowKey((s) => !s)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#666B73] hover:text-[#E8E6E1] cursor-pointer"
+                          >
+                            {showKey ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </label>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#93979F]">Model ID</span>
+                        <button
+                          type="button"
+                          onClick={handleDiscover}
+                          disabled={discovering}
+                          className="text-[11px] text-[#E5A00D] hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${discovering ? 'animate-spin' : ''}`}
+                          />
+                          <span>Fetch available models from endpoint</span>
+                        </button>
+                      </div>
+                      <input
+                        value={selectedModel.model_name}
+                        onChange={(e) =>
+                          updateSelectedModel({ model_name: e.target.value })
+                        }
+                        placeholder="e.g. anthropic/claude-sonnet-4, gemini-2.5-pro, gpt-4.1, qwen4:35b-a3b"
+                        className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                      />
+                      {discoverError && (
+                        <p className="text-[11px] text-[#E06C75]">{discoverError}</p>
+                      )}
+                      {discoveredModels.length > 0 && (
+                        <div className="max-h-28 overflow-y-auto bg-[#141517] border border-[#2B2E33] rounded-[3px] p-1.5 flex flex-wrap gap-1">
+                          {discoveredModels.map((mid) => (
+                            <button
+                              key={mid}
+                              type="button"
+                              onClick={() => updateSelectedModel({ model_name: mid })}
+                              className={`px-2 py-0.5 rounded-[2px] font-mono text-[10.5px] cursor-pointer border ${
+                                selectedModel.model_name === mid
+                                  ? 'bg-[#E5A00D]/20 border-[#E5A00D] text-[#E8E6E1]'
+                                  : 'bg-[#1C1E21] border-[#2B2E33] text-[#93979F] hover:text-[#E8E6E1]'
+                              }`}
+                            >
+                              {mid}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <label className="space-y-1">
+                        <span className="text-[#93979F]">Intelligence tier</span>
+                        <select
+                          value={selectedModel.intelligence_mode}
+                          onChange={(e) =>
+                            updateSelectedModel({
+                              intelligence_mode: e.target.value as IntelligenceMode,
+                            })
+                          }
+                          className="w-full h-8 px-2 bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                        >
+                          <option value="director">
+                            Director — smart model architects cuts, motion & captions
+                          </option>
+                          <option value="router">
+                            Router — lightweight JSON routing for small/local models
+                          </option>
+                          <option value="off">Off — deterministic Rust only</option>
+                        </select>
+                      </label>
+
+                      <div className="flex items-end pb-1.5">
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={selectedModel.supports_vision}
+                            onChange={(e) =>
+                              updateSelectedModel({ supports_vision: e.target.checked })
+                            }
+                            className="accent-[#E5A00D]"
+                          />
+                          <span className="text-[#E8E6E1]">
+                            Send extracted shot keyframes (multimodal vision)
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Live Connection Test */}
+                    <div className="pt-2 border-t border-[#2B2E33] flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={handleTest}
+                        disabled={testing}
+                        className="h-8 px-3 rounded-[3px] bg-[#22252A] hover:bg-[#2C3037] border border-[#3A3E45] text-[#E8E6E1] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {testing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E5A00D]" />
+                        ) : (
+                          <Zap className="w-3.5 h-3.5 text-[#E5A00D]" />
+                        )}
+                        <span>Test connection</span>
+                      </button>
+
+                      {testResult && (
+                        <div
+                          className={`flex items-center gap-1.5 text-[11px] truncate ${
+                            testResult.ok ? 'text-[#5DC284]' : 'text-[#E06C75]'
+                          }`}
+                        >
+                          {testResult.ok ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                Connected ({testResult.latency_ms}ms): {testResult.reply}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{testResult.error}</span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Whisper & Skill Directories Tab */
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="text-[#93979F]">Global fallback API key</span>
                 <input
                   type="password"
                   value={draft.api_key}
                   onChange={(e) => setDraft({ ...draft, api_key: e.target.value })}
-                  placeholder="sk-..."
-                  className="w-full rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
+                  placeholder="Used when a model preset has no per-model key"
+                  className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] rounded-[3px] text-[#E8E6E1] focus:outline-none"
                 />
-              </div>
-            </div>
-          )}
+              </label>
 
-          {/* Whisper Settings */}
-          <div className="space-y-3 pt-2 border-t border-[#1f2433]">
-            <div className="text-xs font-semibold text-zinc-300">
-              Whisper Transcription Endpoint
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">
-                  Whisper Base URL
-                </label>
+              <label className="space-y-1">
+                <span className="text-[#93979F]">Whisper transcription endpoint (optional)</span>
                 <input
-                  type="text"
                   value={draft.whisper_base_url}
                   onChange={(e) =>
                     setDraft({ ...draft, whisper_base_url: e.target.value })
                   }
-                  placeholder="https://api.openai.com/v1 or local server"
-                  className="w-full rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
+                  placeholder="https://api.groq.com/openai/v1 or http://127.0.0.1:8000/v1"
+                  className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] rounded-[3px] text-[#E8E6E1] focus:outline-none"
                 />
-              </div>
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">
-                  Whisper Model
-                </label>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[#93979F]">Whisper API key</span>
                 <input
-                  type="text"
+                  type="password"
+                  value={draft.whisper_api_key}
+                  onChange={(e) =>
+                    setDraft({ ...draft, whisper_api_key: e.target.value })
+                  }
+                  className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[#93979F]">Whisper model</span>
+                <input
                   value={draft.whisper_model}
                   onChange={(e) =>
                     setDraft({ ...draft, whisper_model: e.target.value })
                   }
-                  placeholder="whisper-1"
-                  className="w-full rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
+                  placeholder="whisper-1 or whisper-large-v3-turbo"
+                  className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] rounded-[3px] text-[#E8E6E1] focus:outline-none"
                 />
-              </div>
-            </div>
-            <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">
-                Whisper API Key
               </label>
-              <input
-                type="password"
-                value={draft.whisper_api_key}
+            </div>
+
+            <div className="pt-2 border-t border-[#2B2E33] space-y-2">
+              <span className="text-[#93979F] block">
+                Linked external skill directories (one folder path per line)
+              </span>
+              <textarea
+                rows={4}
+                value={draft.extra_skill_dirs.join('\n')}
                 onChange={(e) =>
-                  setDraft({ ...draft, whisper_api_key: e.target.value })
+                  setDraft({
+                    ...draft,
+                    extra_skill_dirs: e.target.value
+                      .split('\n')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
                 }
-                placeholder="Optional Whisper API key"
-                className="w-full rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
+                placeholder="C:\Users\Way4U\path\to\craftee_flims_skills"
+                className="w-full p-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] rounded-[3px] text-[#E8E6E1] focus:outline-none"
               />
             </div>
           </div>
+        )}
 
-          {/* Extra Skill Directories */}
-          <div className="space-y-2.5 pt-2 border-t border-[#1f2433]">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
-              <Folder className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Extra Skill Directories</span>
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newSkillDir}
-                onChange={(e) => setNewSkillDir(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addExtraDir();
-                  }
-                }}
-                placeholder="C:\Users\...\craftee-films-skills"
-                className="flex-1 rounded-lg bg-[#0c0e14] border border-[#252b3d] px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-indigo-500"
-              />
-              <button
-                type="button"
-                onClick={addExtraDir}
-                className="px-3 py-2 rounded-lg bg-[#1c2130] hover:bg-[#252b3e] border border-[#2f3750] text-xs font-medium text-zinc-200 flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </button>
-            </div>
-            {draft.extra_skill_dirs.length === 0 ? (
-              <p className="text-[11px] text-zinc-500 italic">
-                No extra skill folders configured.
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {draft.extra_skill_dirs.map((dir) => (
-                  <div
-                    key={dir}
-                    className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#0c0e14] border border-[#202534]"
-                  >
-                    <span className="text-[11px] font-mono text-zinc-300 truncate">
-                      {dir}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeExtraDir(dir)}
-                      className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1f2433]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-2 rounded-lg bg-[#191d29] hover:bg-[#232838] text-xs font-medium text-zinc-300 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{saving ? 'Saving...' : 'Save Settings'}</span>
-            </button>
-          </div>
-        </form>
+        {/* Footer */}
+        <div className="h-12 shrink-0 px-4 border-t border-[#2B2E33] bg-[#141517] flex items-center justify-end gap-2">
+          <button
+            onClick={onClose}
+            className="h-8 px-3 rounded-[3px] bg-[#1C1E21] hover:bg-[#25282D] border border-[#2B2E33] text-xs text-[#C8C7C2] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="h-8 px-4 rounded-[3px] bg-[#E5A00D] hover:bg-[#F0AE24] text-[#141517] font-medium text-xs cursor-pointer"
+          >
+            {saving ? 'Saving...' : 'Save configuration'}
+          </button>
+        </div>
       </div>
     </div>
   );
