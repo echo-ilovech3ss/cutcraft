@@ -1,10 +1,14 @@
 use crate::config::{AppConfig, IntelligenceMode, ModelPreset, ProviderKind};
 use crate::models::{ChatRunRequest, ReferenceAnalysis, SkillManifest};
+use crate::usage::{UsageEvent, UsageTracker};
 use base64::Engine as _;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
+use tokio::process::Command;
 
 #[derive(Debug, Clone)]
 pub struct AgentDecision {
@@ -33,14 +37,12 @@ pub struct ShotOverride {
     pub keep: bool,
     #[serde(default)]
     pub clip_label: Option<String>,
-    /// "static" | "zoom_in" | "zoom_out" | "punch_in" | "pan_left" | "pan_right"
     #[serde(default)]
     pub motion_preset: Option<String>,
     #[serde(default)]
     pub start_scale: Option<f64>,
     #[serde(default)]
     pub end_scale: Option<f64>,
-    /// "none" | "cross_dissolve" | "dip_to_black"
     #[serde(default)]
     pub transition: Option<String>,
     #[serde(default)]
@@ -66,13 +68,31 @@ pub struct ConnectionTestResult {
     pub latency_ms: u128,
     pub reply: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub usage: Option<LlmUsageMetrics>,
 }
 
-/// Universal LLM dispatcher supporting ANY provider:
-/// - OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Together, Ollama, LM Studio, vLLM, custom proxies)
-/// - Anthropic native Messages API (`x-api-key`, `anthropic-version`)
-/// - Google Gemini native `generateContent` API
-pub async fn call_llm_raw(
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LlmUsageMetrics {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub thinking_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_usd: f64,
+    pub resolved_model: Option<String>,
+}
+
+pub struct LlmCallOutput {
+    pub text: String,
+    pub usage: LlmUsageMetrics,
+}
+
+/// Universal LLM dispatcher supporting:
+/// - CLI headless print-mode subscriptions: `agy -p`, `claude -p`, `gemini -p`
+/// - HTTP APIs: OpenAI-compatible (OpenAI, OpenRouter, DeepSeek, Groq, Ollama, LM Studio, proxies),
+///   Anthropic native (`/v1/messages`), Google Gemini native (`generateContent`).
+pub async fn call_llm_tracked(
     preset: &ModelPreset,
     api_key: &str,
     system_prompt: &str,
@@ -80,14 +100,102 @@ pub async fn call_llm_raw(
     image_paths: &[String],
     max_tokens: u32,
     timeout_secs: u64,
-) -> anyhow::Result<String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()?;
+    phase: &str,
+    job_id: Option<String>,
+    usage_tracker: Option<&UsageTracker>,
+) -> anyhow::Result<LlmCallOutput> {
+    let t0 = Instant::now();
+    let res = call_llm_inner(
+        preset,
+        api_key,
+        system_prompt,
+        user_prompt,
+        image_paths,
+        max_tokens,
+        timeout_secs,
+    )
+    .await;
 
+    let dur_ms = t0.elapsed().as_millis() as u64;
+    if let Some(tracker) = usage_tracker {
+        let provider_str = format!("{:?}", preset.provider_kind).to_lowercase();
+        match &res {
+            Ok(out) => {
+                tracker
+                    .record(UsageEvent {
+                        timestamp: Utc::now(),
+                        job_id,
+                        preset_id: preset.id.clone(),
+                        provider_kind: provider_str,
+                        model_name: out
+                            .usage
+                            .resolved_model
+                            .clone()
+                            .unwrap_or_else(|| preset.model_name.clone()),
+                        reasoning_effort: preset.reasoning_effort.clone(),
+                        phase: phase.to_string(),
+                        input_tokens: out.usage.input_tokens,
+                        output_tokens: out.usage.output_tokens,
+                        thinking_tokens: out.usage.thinking_tokens,
+                        cache_read_tokens: out.usage.cache_read_tokens,
+                        cache_write_tokens: out.usage.cache_write_tokens,
+                        cost_usd: out.usage.cost_usd,
+                        duration_ms: dur_ms,
+                        ok: true,
+                    })
+                    .await;
+            }
+            Err(_) => {
+                tracker
+                    .record(UsageEvent {
+                        timestamp: Utc::now(),
+                        job_id,
+                        preset_id: preset.id.clone(),
+                        provider_kind: provider_str,
+                        model_name: preset.model_name.clone(),
+                        reasoning_effort: preset.reasoning_effort.clone(),
+                        phase: phase.to_string(),
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        thinking_tokens: 0,
+                        cache_read_tokens: 0,
+                        cache_write_tokens: 0,
+                        cost_usd: 0.0,
+                        duration_ms: dur_ms,
+                        ok: false,
+                    })
+                    .await;
+            }
+        }
+    }
+
+    res
+}
+
+async fn call_llm_inner(
+    preset: &ModelPreset,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    image_paths: &[String],
+    max_tokens: u32,
+    timeout_secs: u64,
+) -> anyhow::Result<LlmCallOutput> {
     match preset.provider_kind {
         ProviderKind::Deterministic => anyhow::bail!("Deterministic preset makes no LLM calls"),
+        ProviderKind::AgyCli => {
+            call_agy_cli(preset, system_prompt, user_prompt, timeout_secs).await
+        }
+        ProviderKind::ClaudeCli => {
+            call_claude_cli(preset, system_prompt, user_prompt, timeout_secs).await
+        }
+        ProviderKind::GeminiCli => {
+            call_gemini_cli(preset, system_prompt, user_prompt, timeout_secs).await
+        }
         ProviderKind::OpenaiCompatible => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_secs))
+                .build()?;
             call_openai_compat(
                 &client,
                 preset,
@@ -100,6 +208,9 @@ pub async fn call_llm_raw(
             .await
         }
         ProviderKind::Anthropic => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_secs))
+                .build()?;
             call_anthropic(
                 &client,
                 preset,
@@ -112,6 +223,9 @@ pub async fn call_llm_raw(
             .await
         }
         ProviderKind::Gemini => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_secs))
+                .build()?;
             call_gemini(
                 &client,
                 preset,
@@ -126,6 +240,270 @@ pub async fn call_llm_raw(
     }
 }
 
+// =========================================================================
+// CLI Headless Print-Mode Providers (`agy -p`, `claude -p`, `gemini -p`)
+// =========================================================================
+
+async fn call_agy_cli(
+    preset: &ModelPreset,
+    system_prompt: &str,
+    user_prompt: &str,
+    timeout_secs: u64,
+) -> anyhow::Result<LlmCallOutput> {
+    let combined = format!("{}\n\nUSER REQUEST:\n{}", system_prompt, user_prompt);
+    let effort = normalize_agy_effort(&preset.reasoning_effort);
+
+    let mut cmd = Command::new("agy");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .arg("-p")
+        .arg(&combined)
+        .arg("--output-format")
+        .arg("json")
+        .arg("--disable-slash-commands")
+        .arg("--effort")
+        .arg(effort);
+
+    let model = preset.model_name.trim();
+    if !model.is_empty() && model != "default" && model != "auto" {
+        cmd.arg("--model").arg(model);
+    }
+
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("agy -p timed out after {}s", timeout_secs))??;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        anyhow::bail!("agy -p failed: {}", truncate(&msg, 240));
+    }
+
+    // Parse agy JSON output if structured, else treat as plain text
+    if let Ok(v) = serde_json::from_str::<Value>(&stdout) {
+        let text = v["result"]
+            .as_str()
+            .or_else(|| v["response"].as_str())
+            .or_else(|| v["text"].as_str())
+            .or_else(|| v["content"].as_str())
+            .unwrap_or(&stdout)
+            .to_string();
+        let in_tok = v["usage"]["input_tokens"]
+            .as_u64()
+            .or_else(|| v["usage"]["prompt_tokens"].as_u64())
+            .unwrap_or_else(|| estimate_tokens(&combined));
+        let out_tok = v["usage"]["output_tokens"]
+            .as_u64()
+            .or_else(|| v["usage"]["completion_tokens"].as_u64())
+            .unwrap_or_else(|| estimate_tokens(&text));
+        let think_tok = v["usage"]["thinking_tokens"]
+            .as_u64()
+            .or_else(|| v["usage"]["thoughts_tokens"].as_u64())
+            .unwrap_or(0);
+        let cost = v["total_cost_usd"].as_f64().unwrap_or(0.0);
+        return Ok(LlmCallOutput {
+            text,
+            usage: LlmUsageMetrics {
+                input_tokens: in_tok,
+                output_tokens: out_tok,
+                thinking_tokens: think_tok,
+                cache_read_tokens: v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0),
+                cache_write_tokens: 0,
+                cost_usd: cost,
+                resolved_model: Some(preset.model_name.clone()),
+            },
+        });
+    }
+
+    Ok(LlmCallOutput {
+        usage: LlmUsageMetrics {
+            input_tokens: estimate_tokens(&combined),
+            output_tokens: estimate_tokens(&stdout),
+            resolved_model: Some(preset.model_name.clone()),
+            ..Default::default()
+        },
+        text: stdout,
+    })
+}
+
+async fn call_claude_cli(
+    preset: &ModelPreset,
+    system_prompt: &str,
+    user_prompt: &str,
+    timeout_secs: u64,
+) -> anyhow::Result<LlmCallOutput> {
+    let effort = match preset.reasoning_effort.to_lowercase().as_str() {
+        "low" => "low",
+        "medium" => "medium",
+        "max" | "xhigh" => "max",
+        _ => "high",
+    };
+
+    let mut cmd = Command::new("claude");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .arg("-p")
+        .arg(user_prompt)
+        .arg("--append-system-prompt")
+        .arg(system_prompt)
+        .arg("--output-format")
+        .arg("json")
+        .arg("--effort")
+        .arg(effort);
+
+    let model = preset.model_name.trim();
+    if !model.is_empty() && model != "default" && model != "auto" {
+        cmd.arg("--model").arg(model);
+    }
+
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("claude -p timed out after {}s", timeout_secs))??;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        anyhow::bail!("claude -p failed: {}", truncate(&msg, 240));
+    }
+
+    let v: Value = serde_json::from_str(&stdout)
+        .map_err(|_| anyhow::anyhow!("claude -p non-JSON output: {}", truncate(&stdout, 180)))?;
+
+    if v["is_error"].as_bool().unwrap_or(false) {
+        anyhow::bail!(
+            "claude -p error: {}",
+            v["result"].as_str().unwrap_or("unknown error")
+        );
+    }
+
+    let text = v["result"].as_str().unwrap_or("").to_string();
+    let u = &v["usage"];
+    let resolved_model = v["modelUsage"]
+        .as_object()
+        .and_then(|m| {
+            // Prefer primary non-haiku model if present
+            m.keys()
+                .find(|k| !k.contains("haiku"))
+                .or_else(|| m.keys().next())
+                .cloned()
+        })
+        .or_else(|| Some(preset.model_name.clone()));
+
+    let usage = LlmUsageMetrics {
+        input_tokens: u["input_tokens"].as_u64().unwrap_or(0)
+            + u["cache_read_input_tokens"].as_u64().unwrap_or(0)
+            + u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        output_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+        thinking_tokens: u["output_tokens_details"]["thinking_tokens"]
+            .as_u64()
+            .unwrap_or(0),
+        cache_read_tokens: u["cache_read_input_tokens"].as_u64().unwrap_or(0),
+        cache_write_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        cost_usd: v["total_cost_usd"].as_f64().unwrap_or(0.0),
+        resolved_model,
+    };
+
+    Ok(LlmCallOutput { text, usage })
+}
+
+async fn call_gemini_cli(
+    preset: &ModelPreset,
+    system_prompt: &str,
+    user_prompt: &str,
+    timeout_secs: u64,
+) -> anyhow::Result<LlmCallOutput> {
+    let combined = format!("{}\n\nUSER REQUEST:\n{}", system_prompt, user_prompt);
+    let model = preset.model_name.trim();
+
+    // On Windows npm installs `gemini.cmd` / `gemini.ps1`, so invoke via cmd /C for reliability
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "gemini"]);
+        c
+    } else {
+        Command::new("gemini")
+    };
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .arg("-p")
+        .arg(&combined)
+        .arg("-o")
+        .arg("json");
+
+    if !model.is_empty() && model != "default" && model != "auto" {
+        cmd.arg("-m").arg(model);
+    }
+
+    let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("gemini -p timed out after {}s", timeout_secs))??;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        anyhow::bail!("gemini -p failed: {}", truncate(&msg, 240));
+    }
+
+    if let Ok(v) = extract_json_object(&stdout) {
+        let text = v["response"]
+            .as_str()
+            .or_else(|| v["result"].as_str())
+            .unwrap_or(&stdout)
+            .to_string();
+        let mut in_tok = 0u64;
+        let mut out_tok = 0u64;
+        let mut think_tok = 0u64;
+        if let Some(models_obj) = v["stats"]["models"].as_object() {
+            for (_k, mv) in models_obj {
+                in_tok += mv["tokens"]["input"].as_u64().unwrap_or(0);
+                out_tok += mv["tokens"]["candidates"].as_u64().unwrap_or(0);
+                think_tok += mv["tokens"]["thoughts"].as_u64().unwrap_or(0);
+            }
+        }
+        return Ok(LlmCallOutput {
+            text,
+            usage: LlmUsageMetrics {
+                input_tokens: if in_tok > 0 { in_tok } else { estimate_tokens(&combined) },
+                output_tokens: if out_tok > 0 { out_tok } else { estimate_tokens(&stdout) },
+                thinking_tokens: think_tok,
+                resolved_model: Some(preset.model_name.clone()),
+                ..Default::default()
+            },
+        });
+    }
+
+    Ok(LlmCallOutput {
+        usage: LlmUsageMetrics {
+            input_tokens: estimate_tokens(&combined),
+            output_tokens: estimate_tokens(&stdout),
+            resolved_model: Some(preset.model_name.clone()),
+            ..Default::default()
+        },
+        text: stdout,
+    })
+}
+
+fn normalize_agy_effort(s: &str) -> &'static str {
+    match s.to_lowercase().as_str() {
+        "low" => "low",
+        "medium" => "medium",
+        "xhigh" => "xhigh",
+        "max" => "max",
+        _ => "high",
+    }
+}
+
+// =========================================================================
+// HTTP API Providers (OpenAI-compatible, Anthropic Native, Gemini Native)
+// =========================================================================
+
 async fn call_openai_compat(
     client: &reqwest::Client,
     preset: &ModelPreset,
@@ -134,7 +512,7 @@ async fn call_openai_compat(
     user_prompt: &str,
     image_paths: &[String],
     max_tokens: u32,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<LlmCallOutput> {
     let base = preset.base_url.trim().trim_end_matches('/');
     if base.is_empty() {
         anyhow::bail!("Base URL is empty");
@@ -160,7 +538,7 @@ async fn call_openai_compat(
         Value::String(user_prompt.to_string())
     };
 
-    let payload = json!({
+    let mut payload = json!({
         "model": preset.model_name,
         "temperature": 0.25,
         "max_tokens": max_tokens,
@@ -169,6 +547,10 @@ async fn call_openai_compat(
             { "role": "user", "content": user_content }
         ]
     });
+
+    if base.contains("openrouter.ai") {
+        payload["reasoning"] = json!({ "effort": preset.reasoning_effort });
+    }
 
     let mut req = client.post(&url).json(&payload);
     if !api_key.is_empty() {
@@ -203,7 +585,28 @@ async fn call_openai_compat(
         })
         .unwrap_or_default();
 
-    Ok(content)
+    let u = &body["usage"];
+    let in_tok = u["prompt_tokens"].as_u64().unwrap_or(0);
+    let out_tok = u["completion_tokens"].as_u64().unwrap_or(0);
+    let think_tok = u["completion_tokens_details"]["reasoning_tokens"]
+        .as_u64()
+        .unwrap_or(0);
+    let cost = u["cost"].as_f64().unwrap_or_else(|| estimate_cost_usd(&preset.model_name, in_tok, out_tok));
+
+    Ok(LlmCallOutput {
+        text: content,
+        usage: LlmUsageMetrics {
+            input_tokens: in_tok,
+            output_tokens: out_tok,
+            thinking_tokens: think_tok,
+            cache_read_tokens: u["prompt_tokens_details"]["cached_tokens"]
+                .as_u64()
+                .unwrap_or(0),
+            cache_write_tokens: 0,
+            cost_usd: cost,
+            resolved_model: body["model"].as_str().map(|s| s.to_string()),
+        },
+    })
 }
 
 async fn call_anthropic(
@@ -214,7 +617,7 @@ async fn call_anthropic(
     user_prompt: &str,
     image_paths: &[String],
     max_tokens: u32,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<LlmCallOutput> {
     if api_key.is_empty() {
         anyhow::bail!("Anthropic API key is required");
     }
@@ -279,7 +682,22 @@ async fn call_anthropic(
                 .join("\n")
         })
         .unwrap_or_default();
-    Ok(out)
+
+    let u = &body["usage"];
+    let in_tok = u["input_tokens"].as_u64().unwrap_or(0);
+    let out_tok = u["output_tokens"].as_u64().unwrap_or(0);
+    Ok(LlmCallOutput {
+        text: out,
+        usage: LlmUsageMetrics {
+            input_tokens: in_tok,
+            output_tokens: out_tok,
+            thinking_tokens: 0,
+            cache_read_tokens: u["cache_read_input_tokens"].as_u64().unwrap_or(0),
+            cache_write_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+            cost_usd: estimate_cost_usd(&preset.model_name, in_tok, out_tok),
+            resolved_model: body["model"].as_str().map(|s| s.to_string()),
+        },
+    })
 }
 
 async fn call_gemini(
@@ -290,7 +708,7 @@ async fn call_gemini(
     user_prompt: &str,
     image_paths: &[String],
     max_tokens: u32,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<LlmCallOutput> {
     if api_key.is_empty() {
         anyhow::bail!("Gemini API key is required");
     }
@@ -342,11 +760,30 @@ async fn call_gemini(
                 .join("\n")
         })
         .unwrap_or_default();
-    Ok(out)
+
+    let meta = &body["usageMetadata"];
+    let in_tok = meta["promptTokenCount"].as_u64().unwrap_or(0);
+    let out_tok = meta["candidatesTokenCount"].as_u64().unwrap_or(0);
+    let think_tok = meta["thoughtsTokenCount"].as_u64().unwrap_or(0);
+    Ok(LlmCallOutput {
+        text: out,
+        usage: LlmUsageMetrics {
+            input_tokens: in_tok,
+            output_tokens: out_tok,
+            thinking_tokens: think_tok,
+            cost_usd: estimate_cost_usd(&preset.model_name, in_tok, out_tok + think_tok),
+            resolved_model: Some(preset.model_name.clone()),
+            ..Default::default()
+        },
+    })
 }
 
-/// Tests connectivity to any user-configured model/endpoint.
-pub async fn test_model_connection(preset: &ModelPreset, api_key: &str) -> ConnectionTestResult {
+/// Tests connectivity to any user-configured HTTP or CLI model/endpoint and records usage.
+pub async fn test_model_connection(
+    preset: &ModelPreset,
+    api_key: &str,
+    usage_tracker: Option<&UsageTracker>,
+) -> ConnectionTestResult {
     let t0 = Instant::now();
     if preset.provider_kind == ProviderKind::Deterministic {
         return ConnectionTestResult {
@@ -354,48 +791,90 @@ pub async fn test_model_connection(preset: &ModelPreset, api_key: &str) -> Conne
             latency_ms: 0,
             reply: Some("Deterministic Rust engine is always ready offline.".into()),
             error: None,
+            usage: None,
         };
     }
 
-    match call_llm_raw(
+    match call_llm_tracked(
         preset,
         api_key,
         "Reply with exactly: OK",
         "ping",
         &[],
-        16,
-        15,
+        24,
+        35,
+        "test",
+        None,
+        usage_tracker,
     )
     .await
     {
-        Ok(reply) => ConnectionTestResult {
+        Ok(out) => ConnectionTestResult {
             ok: true,
             latency_ms: t0.elapsed().as_millis(),
-            reply: Some(truncate(reply.trim(), 80)),
+            reply: Some(truncate(out.text.trim(), 80)),
             error: None,
+            usage: Some(out.usage),
         },
         Err(e) => ConnectionTestResult {
             ok: false,
             latency_ms: t0.elapsed().as_millis(),
             reply: None,
             error: Some(e.to_string()),
+            usage: None,
         },
     }
 }
 
-/// Fetches available model IDs from any OpenAI-compatible or Gemini endpoint.
+/// Fetches available model IDs from any OpenAI-compatible, Gemini, Anthropic, or CLI provider.
 pub async fn discover_remote_models(
     provider_kind: &ProviderKind,
     base_url: &str,
     api_key: &str,
 ) -> anyhow::Result<Vec<String>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()?;
-    let base = base_url.trim().trim_end_matches('/');
-
     match provider_kind {
         ProviderKind::Deterministic => Ok(vec!["deterministic".into()]),
+        ProviderKind::AgyCli => {
+            // Try `agy models` live; fallback to known Antigravity model IDs if not signed in yet
+            if let Ok(out) = Command::new("agy")
+                .arg("models")
+                .stdin(Stdio::null())
+                .output()
+                .await
+            {
+                if out.status.success() {
+                    let s = String::from_utf8_lossy(&out.stdout);
+                    let parsed: Vec<String> = s
+                        .lines()
+                        .filter_map(|l| l.split_whitespace().next())
+                        .filter(|tok| tok.contains('-') && !tok.starts_with('-'))
+                        .map(|t| t.to_string())
+                        .collect();
+                    if !parsed.is_empty() {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Ok(vec![
+                "gemini-4-hydrogen".into(),
+                "gemini-4-neon".into(),
+                "gemini-3-pro".into(),
+                "claude-sonnet-4".into(),
+            ])
+        }
+        ProviderKind::ClaudeCli => Ok(vec![
+            "default".into(),
+            "opus".into(),
+            "sonnet".into(),
+            "haiku".into(),
+        ]),
+        ProviderKind::GeminiCli => Ok(vec![
+            "gemini-4-hydrogen".into(),
+            "gemini-4-neon".into(),
+            "gemini-2.5-pro".into(),
+            "gemini-2.5-flash".into(),
+            "auto".into(),
+        ]),
         ProviderKind::Anthropic => Ok(vec![
             "claude-opus-4-1-20250805".into(),
             "claude-sonnet-4-20250514".into(),
@@ -403,6 +882,10 @@ pub async fn discover_remote_models(
             "claude-3-5-haiku-20241022".into(),
         ]),
         ProviderKind::Gemini => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()?;
+            let base = base_url.trim().trim_end_matches('/');
             let url = format!("{}/v1beta/models?key={}", base, urlencoding::encode(api_key));
             let resp = client.get(&url).send().await?;
             if !resp.status().is_success() {
@@ -423,6 +906,10 @@ pub async fn discover_remote_models(
             Ok(list)
         }
         ProviderKind::OpenaiCompatible => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()?;
+            let base = base_url.trim().trim_end_matches('/');
             let url = format!("{}/models", base);
             let mut req = client.get(&url);
             if !api_key.trim().is_empty() {
@@ -453,6 +940,7 @@ pub async fn plan_request(
     req: &ChatRunRequest,
     skills: &[SkillManifest],
     config: &AppConfig,
+    usage_tracker: Option<&UsageTracker>,
 ) -> AgentDecision {
     let explicit_skill = resolve_explicit_skill(req, skills);
     let preset = config.active_preset(req.model.as_deref());
@@ -492,8 +980,21 @@ pub async fn plan_request(
          {{\"skill_id\":\"...\",\"sequence_name\":\"Short_Safe_Name\",\"assistant_intro\":\"1 concise sentence\",\"scenes\":[\"optional storyboard beats\"]}}"
     );
 
-    match call_llm_raw(&preset, api_key, &system_prompt, &req.message, &[], 500, 18).await {
-        Ok(raw) => match extract_json_object(&raw) {
+    match call_llm_tracked(
+        &preset,
+        api_key,
+        &system_prompt,
+        &req.message,
+        &[],
+        500,
+        35,
+        "plan",
+        None,
+        usage_tracker,
+    )
+    .await
+    {
+        Ok(out) => match extract_json_object(&out.text) {
             Ok(parsed) => {
                 let chosen = parsed["skill_id"].as_str().unwrap_or("");
                 let final_id = explicit_skill
@@ -523,13 +1024,13 @@ pub async fn plan_request(
     }
 }
 
-/// Phase 2 Smart Director pass (for smart frontier models like Claude / Gemini / GPT / DeepSeek):
-/// Feeds the real Rust shot/beat/caption telemetry + extracted shot keyframes to the LLM so the
-/// model actively architects per-shot motion curves, transitions, V2 accents, and captions!
+/// Phase 2 Smart Director pass (for frontier models & high-reasoning CLI providers).
 pub async fn direct_timeline(
     req: &ChatRunRequest,
     analysis: &ReferenceAnalysis,
     config: &AppConfig,
+    job_id: &str,
+    usage_tracker: Option<&UsageTracker>,
 ) -> Option<DirectorEditPlan> {
     let preset = config.active_preset(req.model.as_deref());
     if preset.provider_kind == ProviderKind::Deterministic
@@ -596,18 +1097,21 @@ pub async fn direct_timeline(
         serde_json::to_string(&shots_summary).unwrap_or_default()
     );
 
-    match call_llm_raw(
+    match call_llm_tracked(
         &preset,
         api_key,
         system_prompt,
         &user_prompt,
         &keyframes,
-        1600,
-        35,
+        1800,
+        60,
+        "director",
+        Some(job_id.to_string()),
+        usage_tracker,
     )
     .await
     {
-        Ok(raw) => match extract_json_object(&raw) {
+        Ok(out) => match extract_json_object(&out.text) {
             Ok(val) => serde_json::from_value::<DirectorEditPlan>(val).ok(),
             Err(e) => {
                 tracing::warn!("Director LLM returned non-JSON ({})", e);
@@ -615,7 +1119,10 @@ pub async fn direct_timeline(
             }
         },
         Err(e) => {
-            tracing::info!("Director LLM skipped ({}) — using deterministic Rust assembly", e);
+            tracing::info!(
+                "Director LLM skipped ({}) — using deterministic Rust assembly",
+                e
+            );
             None
         }
     }
@@ -634,7 +1141,7 @@ fn fallback_decision(
         assistant_intro: format!(
             "{} unavailable ({}) — executing {} on the deterministic Rust pipeline.",
             preset.label,
-            truncate(reason, 60),
+            truncate(reason, 80),
             skill.name
         ),
         plan_json: None,
@@ -698,6 +1205,30 @@ fn extract_json_object(raw: &str) -> anyhow::Result<Value> {
         }
     }
     anyhow::bail!("Model did not return parseable JSON")
+}
+
+fn estimate_tokens(text: &str) -> u64 {
+    ((text.len() as f64) / 4.0).ceil() as u64
+}
+
+fn estimate_cost_usd(model: &str, in_tok: u64, out_tok: u64) -> f64 {
+    let m = model.to_lowercase();
+    let (in_per_m, out_per_m) = if m.contains("opus") {
+        (15.0, 75.0)
+    } else if m.contains("sonnet") {
+        (3.0, 15.0)
+    } else if m.contains("gemini-2.5-pro") || m.contains("neon") {
+        (1.25, 10.0)
+    } else if m.contains("flash") || m.contains("hydrogen") || m.contains("haiku") {
+        (0.30, 1.50)
+    } else if m.contains("gpt-4.1") || m.contains("gpt-5") {
+        (2.0, 8.0)
+    } else if m.contains("local") || m.contains("qwen") || m.contains("oss") {
+        (0.0, 0.0)
+    } else {
+        (1.0, 4.0)
+    };
+    (in_tok as f64 / 1_000_000.0) * in_per_m + (out_tok as f64 / 1_000_000.0) * out_per_m
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {

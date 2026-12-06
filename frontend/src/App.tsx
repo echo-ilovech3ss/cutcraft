@@ -6,6 +6,8 @@ import type {
   JobState,
   SelectedTimelineItem,
   SkillManifest,
+  UsageBudget,
+  UsageSnapshot,
   VideoProbe,
 } from './types';
 import { TopBar } from './components/TopBar';
@@ -15,6 +17,7 @@ import { DirectorPanel } from './components/DirectorPanel';
 import { TimelineDeck } from './components/TimelineDeck';
 import { SettingsModal } from './components/SettingsModal';
 import { LinkSkillModal } from './components/LinkSkillModal';
+import { UsageModal } from './components/UsageModal';
 
 export default function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -25,6 +28,7 @@ export default function App() {
     connected_clients: 0,
     last_event: null,
   });
+  const [usage, setUsage] = useState<UsageSnapshot | null>(null);
 
   // Workstation transport & selection state
   const [playheadSec, setPlayheadSec] = useState(0);
@@ -39,6 +43,7 @@ export default function App() {
 
   // Modals & UI actions
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [linkSkillOpen, setLinkSkillOpen] = useState(false);
   const [reloadingSkills, setReloadingSkills] = useState(false);
   const [savingModel, setSavingModel] = useState(false);
@@ -54,6 +59,17 @@ export default function App() {
       next[idx] = updated;
       return next;
     });
+    if (updated.status === 'completed' || updated.status === 'failed') {
+      void api.getUsage().then(setUsage).catch(() => {});
+    }
+  }, []);
+
+  const refreshUsage = useCallback(async () => {
+    try {
+      setUsage(await api.getUsage());
+    } catch {
+      // ignore transient errors
+    }
   }, []);
 
   // Initial load
@@ -61,11 +77,12 @@ export default function App() {
     let mounted = true;
     const boot = async () => {
       try {
-        const [cfg, skillList, jobList, bridge] = await Promise.all([
+        const [cfg, skillList, jobList, bridge, usageSnap] = await Promise.all([
           api.getConfig(),
           api.listSkills(),
           api.listJobs(),
           api.getPremiereStatus().catch(() => ({ connected_clients: 0, last_event: null })),
+          api.getUsage().catch(() => null),
         ]);
         if (!mounted) return;
         setConfig(cfg);
@@ -75,6 +92,7 @@ export default function App() {
           setActiveJob(jobList[0]);
         }
         setBridgeStatus(bridge);
+        setUsage(usageSnap);
       } catch (err) {
         console.error('CutCraft init error:', err);
       }
@@ -262,9 +280,14 @@ export default function App() {
         config={config}
         activeJob={activeJob}
         bridgeStatus={bridgeStatus}
+        usage={usage}
         savingModel={savingModel}
         onSelectModel={handleSelectModel}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenUsage={() => {
+          void refreshUsage();
+          setUsageOpen(true);
+        }}
       />
 
       {/* Middle 3-Pane NLE Suite */}
@@ -337,8 +360,25 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         config={config}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          void refreshUsage();
+        }}
         onSave={handleSaveSettings}
+      />
+
+      {/* Usage Meter Modal */}
+      <UsageModal
+        open={usageOpen}
+        usage={usage}
+        onClose={() => setUsageOpen(false)}
+        onRefresh={refreshUsage}
+        onUpdateBudget={async (b: UsageBudget) => {
+          setUsage(await api.setUsageBudget(b));
+        }}
+        onReset={async () => {
+          setUsage(await api.resetUsage());
+        }}
       />
 
       {/* External Skill Folder Linker */}

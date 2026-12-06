@@ -78,6 +78,7 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
       base_url: 'https://api.openai.com/v1',
       model_name: 'gpt-4.1',
       api_key: '',
+      reasoning_effort: 'high',
       intelligence_mode: 'director',
       supports_vision: true,
       supports_tools: true,
@@ -292,7 +293,7 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                   </label>
 
                   <label className="space-y-1">
-                    <span className="text-[#93979F]">API protocol</span>
+                    <span className="text-[#93979F]">API / CLI protocol</span>
                     <select
                       value={selectedModel.provider_kind}
                       onChange={(e) =>
@@ -302,11 +303,14 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                       }
                       className="w-full h-8 px-2 bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
                     >
+                      <option value="agy_cli">Antigravity CLI (agy -p)</option>
+                      <option value="claude_cli">Claude Code CLI (claude -p)</option>
+                      <option value="gemini_cli">Gemini CLI (gemini -p)</option>
                       <option value="openai_compatible">
-                        OpenAI-compatible (OpenAI, OpenRouter, DeepSeek, Groq, Local, Proxy)
+                        OpenAI-compatible HTTP (OpenAI, OpenRouter, DeepSeek, Local, Proxy)
                       </option>
-                      <option value="anthropic">Anthropic native (/v1/messages)</option>
-                      <option value="gemini">Google Gemini native (generateContent)</option>
+                      <option value="anthropic">Anthropic native HTTP (/v1/messages)</option>
+                      <option value="gemini">Google Gemini native HTTP (generateContent)</option>
                       <option value="deterministic">Deterministic Rust (No LLM)</option>
                     </select>
                   </label>
@@ -314,45 +318,53 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
 
                 {selectedModel.provider_kind !== 'deterministic' && (
                   <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="space-y-1">
-                        <span className="text-[#93979F]">Base URL</span>
-                        <input
-                          value={selectedModel.base_url}
-                          onChange={(e) =>
-                            updateSelectedModel({ base_url: e.target.value })
-                          }
-                          placeholder="https://openrouter.ai/api/v1"
-                          className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
-                        />
-                      </label>
-
-                      <label className="space-y-1">
-                        <span className="text-[#93979F]">API key (stored locally)</span>
-                        <div className="relative">
+                    {!['agy_cli', 'claude_cli', 'gemini_cli'].includes(
+                      selectedModel.provider_kind
+                    ) ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="space-y-1">
+                          <span className="text-[#93979F]">Base URL</span>
                           <input
-                            type={showKey ? 'text' : 'password'}
-                            value={selectedModel.api_key}
+                            value={selectedModel.base_url}
                             onChange={(e) =>
-                              updateSelectedModel({ api_key: e.target.value })
+                              updateSelectedModel({ base_url: e.target.value })
                             }
-                            placeholder="sk-... (leave blank if local or using global key)"
-                            className="w-full h-8 pl-2.5 pr-8 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                            placeholder="https://openrouter.ai/api/v1"
+                            className="w-full h-8 px-2.5 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setShowKey((s) => !s)}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#666B73] hover:text-[#E8E6E1] cursor-pointer"
-                          >
-                            {showKey ? (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            ) : (
-                              <Eye className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </label>
-                    </div>
+                        </label>
+
+                        <label className="space-y-1">
+                          <span className="text-[#93979F]">API key (stored locally)</span>
+                          <div className="relative">
+                            <input
+                              type={showKey ? 'text' : 'password'}
+                              value={selectedModel.api_key}
+                              onChange={(e) =>
+                                updateSelectedModel({ api_key: e.target.value })
+                              }
+                              placeholder="sk-... (leave blank if local or using global key)"
+                              className="w-full h-8 pl-2.5 pr-8 font-mono text-[11px] bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowKey((s) => !s)}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#666B73] hover:text-[#E8E6E1] cursor-pointer"
+                            >
+                              {showKey ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="px-3 py-2 rounded-[3px] bg-[#141517] border border-[#2B2E33] text-[11px] text-[#93979F]">
+                        Runs headless via your local CLI subscription (zero separate API key needed). Click <strong className="text-[#E8E6E1]">Test connection</strong> below to verify login & log usage.
+                      </div>
+                    )}
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
@@ -400,7 +412,7 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                       <label className="space-y-1">
                         <span className="text-[#93979F]">Intelligence tier</span>
                         <select
@@ -412,13 +424,26 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                           }
                           className="w-full h-8 px-2 bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
                         >
-                          <option value="director">
-                            Director — smart model architects cuts, motion & captions
-                          </option>
-                          <option value="router">
-                            Router — lightweight JSON routing for small/local models
-                          </option>
-                          <option value="off">Off — deterministic Rust only</option>
+                          <option value="director">Director (smart full edit)</option>
+                          <option value="router">Router (fast thin JSON)</option>
+                          <option value="off">Off (pure Rust)</option>
+                        </select>
+                      </label>
+
+                      <label className="space-y-1">
+                        <span className="text-[#93979F]">Reasoning effort</span>
+                        <select
+                          value={selectedModel.reasoning_effort || 'high'}
+                          onChange={(e) =>
+                            updateSelectedModel({ reasoning_effort: e.target.value })
+                          }
+                          className="w-full h-8 px-2 bg-[#141517] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] text-[#E8E6E1] focus:outline-none"
+                        >
+                          <option value="low">Low</option>
+                          <option value="medium">Medium</option>
+                          <option value="high">High (recommended)</option>
+                          <option value="xhigh">Extra High (agy)</option>
+                          <option value="max">Max</option>
                         </select>
                       </label>
 
@@ -432,9 +457,7 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                             }
                             className="accent-[#E5A00D]"
                           />
-                          <span className="text-[#E8E6E1]">
-                            Send extracted shot keyframes (multimodal vision)
-                          </span>
+                          <span className="text-[#E8E6E1]">Keyframe vision</span>
                         </label>
                       </div>
                     </div>

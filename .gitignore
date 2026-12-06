@@ -24,6 +24,7 @@ reel.info.json
 .env
 .env.local
 data/config.json
+data/usage.json
 
 # OS / Editor
 .DS_Store

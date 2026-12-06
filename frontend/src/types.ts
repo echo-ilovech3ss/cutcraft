@@ -4,6 +4,9 @@ export type StepStatus = 'waiting' | 'working' | 'done' | 'skipped' | 'failed';
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
 
 export type ProviderKind =
+  | 'agy_cli'
+  | 'claude_cli'
+  | 'gemini_cli'
   | 'openai_compatible'
   | 'anthropic'
   | 'gemini'
@@ -187,6 +190,7 @@ export interface ModelPreset {
   base_url: string;
   model_name: string;
   api_key: string;
+  reasoning_effort: string;
   intelligence_mode: IntelligenceMode;
   supports_vision: boolean;
   supports_tools: boolean;
@@ -217,11 +221,79 @@ export interface SendToPremiereResponse {
   message: string;
 }
 
+export interface LlmUsageMetrics {
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number;
+  resolved_model?: string | null;
+}
+
 export interface ConnectionTestResult {
   ok: boolean;
   latency_ms: number;
   reply?: string | null;
   error?: string | null;
+  usage?: LlmUsageMetrics | null;
+}
+
+export interface UsageBudget {
+  daily_budget_usd: number;
+  daily_token_limit: number;
+}
+
+export interface UsageEvent {
+  timestamp: string;
+  job_id?: string | null;
+  preset_id: string;
+  provider_kind: string;
+  model_name: string;
+  reasoning_effort: string;
+  phase: string;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number;
+  duration_ms: number;
+  ok: boolean;
+}
+
+export interface ModelUsageBreakdown {
+  model_name: string;
+  provider_kind: string;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+}
+
+export interface CliToolStatus {
+  name: string;
+  binary: string;
+  installed: boolean;
+  note: string;
+}
+
+export interface UsageSnapshot {
+  budget: UsageBudget;
+  today_requests: number;
+  today_input_tokens: number;
+  today_output_tokens: number;
+  today_thinking_tokens: number;
+  today_total_tokens: number;
+  today_cost_usd: number;
+  all_time_requests: number;
+  all_time_total_tokens: number;
+  all_time_cost_usd: number;
+  by_model: ModelUsageBreakdown[];
+  recent_events: UsageEvent[];
+  cli_tools: CliToolStatus[];
 }
 
 export type SelectedTimelineItem =

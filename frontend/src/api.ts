@@ -8,6 +8,8 @@ import type {
   ProviderKind,
   SendToPremiereResponse,
   SkillManifest,
+  UsageBudget,
+  UsageSnapshot,
   VideoProbe,
 } from './types';
 
@@ -33,6 +35,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(cfg),
     }),
+
+  getUsage: () => jsonFetch<UsageSnapshot>('/api/usage'),
+  setUsageBudget: (budget: UsageBudget) =>
+    jsonFetch<UsageSnapshot>('/api/usage/budget', {
+      method: 'POST',
+      body: JSON.stringify(budget),
+    }),
+  resetUsage: () => jsonFetch<UsageSnapshot>('/api/usage/reset', { method: 'POST' }),
 
   testModel: (preset: ModelPreset, fallbackApiKey: string) =>
     jsonFetch<ConnectionTestResult>('/api/models/test', {

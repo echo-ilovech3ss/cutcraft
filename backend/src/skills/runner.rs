@@ -1,5 +1,6 @@
 use crate::config::AppConfig;
 use crate::exporters::{extendscript, fcp7_xml, otio, srt};
+use crate::usage::UsageTracker;
 use crate::models::{
     CaptionCue, ChatRunRequest, ClipItem, JobExports, JobState, JobStatus, MediaAsset, MediaType,
     MotionTransform, ReferenceAnalysis, SkillManifest, StepStatus, TimelineIR, TimelineMarker,
@@ -25,6 +26,7 @@ pub struct SkillRunContext {
     pub jobs: JobStore,
     pub job_tx: JobEvents,
     pub config: AppConfig,
+    pub usage: UsageTracker,
 }
 
 impl SkillRunContext {
@@ -241,7 +243,14 @@ async fn run_reel_recreate(
     };
     let mut timeline = assembler::assemble_reel_recreate(&analysis, &replacement_probes, &opts);
 
-    let director_plan = crate::agent::runtime::direct_timeline(req, &analysis, &ctx.config).await;
+    let director_plan = crate::agent::runtime::direct_timeline(
+        req,
+        &analysis,
+        &ctx.config,
+        &ctx.job_id,
+        Some(&ctx.usage),
+    )
+    .await;
     let director_used = director_plan.is_some();
     if let Some(plan) = &director_plan {
         assembler::apply_director_plan(&mut timeline, plan);

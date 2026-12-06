@@ -1,26 +1,44 @@
-import { SlidersHorizontal, Radio, Film, Sparkles, Cpu } from 'lucide-react';
-import type { AppConfig, BridgeStatus, JobState } from '../types';
+import { SlidersHorizontal, Radio, Film, Sparkles, Cpu, Terminal, Gauge } from 'lucide-react';
+import type { AppConfig, BridgeStatus, JobState, UsageSnapshot } from '../types';
+import { formatCompactTokens } from './UsageModal';
 
 interface TopBarProps {
   config: AppConfig | null;
   activeJob: JobState | null;
   bridgeStatus: BridgeStatus;
+  usage: UsageSnapshot | null;
   savingModel: boolean;
   onSelectModel: (modelId: string) => void;
   onOpenSettings: () => void;
+  onOpenUsage: () => void;
 }
 
 export function TopBar({
   config,
   activeJob,
   bridgeStatus,
+  usage,
   savingModel,
   onSelectModel,
   onOpenSettings,
+  onOpenUsage,
 }: TopBarProps) {
   const activePreset = config?.models.find((m) => m.id === config.active_model_id);
   const tl = activeJob?.timeline;
   const premiereOnline = bridgeStatus.connected_clients > 0;
+  const isCli =
+    activePreset?.provider_kind === 'agy_cli' ||
+    activePreset?.provider_kind === 'claude_cli' ||
+    activePreset?.provider_kind === 'gemini_cli';
+
+  const tokenPct = usage
+    ? Math.min(
+        100,
+        Math.round(
+          (usage.today_total_tokens / Math.max(usage.budget.daily_token_limit, 1)) * 100
+        )
+      )
+    : 0;
 
   return (
     <header className="h-11 shrink-0 bg-[#181A1D] border-b border-[#2B2E33] px-3 flex items-center justify-between gap-3 select-none">
@@ -46,10 +64,38 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Any-Model Switcher + Endpoints + Premiere Bridge */}
+      {/* Right: Usage Meter + Model Switcher + Models/APIs + Premiere Bridge */}
       <div className="flex items-center gap-2">
+        {/* Live Usage Meter Button */}
+        <button
+          onClick={onOpenUsage}
+          title="Open Usage Meter & CLI status"
+          className="h-7 px-2.5 rounded-[3px] bg-[#141517] hover:bg-[#1E2025] border border-[#2B2E33] flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          <Gauge className="w-3.5 h-3.5 text-[#E5A00D] shrink-0" />
+          <div className="hidden md:flex flex-col gap-0.5 min-w-[68px]">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] leading-none tabular-nums">
+              <span className="text-[#E8E6E1]">
+                {usage ? `${formatCompactTokens(usage.today_total_tokens)} tok` : '0 tok'}
+              </span>
+              <span className="text-[#93979F]">
+                ${usage ? usage.today_cost_usd.toFixed(2) : '0.00'}
+              </span>
+            </div>
+            <div className="h-1 bg-[#25282D] rounded-[1px] overflow-hidden">
+              <div
+                style={{ width: `${tokenPct}%` }}
+                className={`h-full ${tokenPct > 85 ? 'bg-[#E06C75]' : 'bg-[#E5A00D]'}`}
+              />
+            </div>
+          </div>
+        </button>
+
+        {/* Active Model & Reasoning Switcher */}
         <div className="flex items-center bg-[#141517] border border-[#2B2E33] rounded-[3px] h-7 px-2 gap-1.5">
-          {activePreset?.intelligence_mode === 'director' ? (
+          {isCli ? (
+            <Terminal className="w-3 h-3 text-[#E5A00D] shrink-0" />
+          ) : activePreset?.intelligence_mode === 'director' ? (
             <Sparkles className="w-3 h-3 text-[#E5A00D] shrink-0" />
           ) : (
             <Cpu className="w-3 h-3 text-[#93979F] shrink-0" />
@@ -59,7 +105,7 @@ export function TopBar({
             value={config?.active_model_id ?? ''}
             disabled={!config || savingModel}
             onChange={(e) => onSelectModel(e.target.value)}
-            className="bg-transparent text-xs text-[#E8E6E1] focus:outline-none cursor-pointer max-w-[230px] truncate"
+            className="bg-transparent text-xs text-[#E8E6E1] focus:outline-none cursor-pointer max-w-[235px] truncate"
           >
             {(config?.models ?? []).map((m) => (
               <option key={m.id} value={m.id} className="bg-[#1C1E21] text-[#E8E6E1]">
@@ -67,13 +113,9 @@ export function TopBar({
               </option>
             ))}
           </select>
-          {activePreset && (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-[#22252A] text-[#93979F] hidden md:inline">
-              {activePreset.intelligence_mode === 'director'
-                ? 'Director'
-                : activePreset.intelligence_mode === 'router'
-                  ? 'Router'
-                  : 'Rust'}
+          {activePreset && activePreset.provider_kind !== 'deterministic' && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] bg-[#22252A] text-[#93979F] hidden lg:inline">
+              {activePreset.reasoning_effort}
             </span>
           )}
         </div>
@@ -101,7 +143,7 @@ export function TopBar({
           <Radio
             className={`w-3 h-3 ${premiereOnline ? 'text-[#5DC284]' : 'text-[#666B73]'}`}
           />
-          <span className="hidden lg:inline">
+          <span className="hidden xl:inline">
             {premiereOnline ? 'Premiere live' : 'Premiere XML'}
           </span>
         </div>

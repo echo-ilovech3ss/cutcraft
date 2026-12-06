@@ -4,11 +4,13 @@ mod exporters;
 mod models;
 mod pipeline;
 mod skills;
+mod usage;
 
 use crate::config::AppConfig;
 use crate::exporters::premiere_bridge::{BridgeStatus, PremiereBridge};
 use crate::models::{ChatRunRequest, JobState, JobStatus, SkillManifest, VideoProbe};
 use crate::skills::runner::{JobEvents, JobStore, SkillRunContext};
+use crate::usage::{UsageBudget, UsageSnapshot, UsageTracker};
 use axum::{
     Json, Router,
     extract::{
@@ -39,6 +41,7 @@ struct AppState {
     jobs: JobStore,
     job_tx: JobEvents,
     premiere_bridge: PremiereBridge,
+    usage: UsageTracker,
 }
 
 #[tokio::main]
@@ -68,6 +71,7 @@ async fn main() -> anyhow::Result<()> {
         jobs: Arc::new(RwLock::new(HashMap::new())),
         job_tx,
         premiere_bridge: PremiereBridge::new(),
+        usage: UsageTracker::load_or_default(&project_root),
     };
 
     let cors = CorsLayer::new()
@@ -78,6 +82,9 @@ async fn main() -> anyhow::Result<()> {
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/config", get(get_config).post(update_config))
+        .route("/api/usage", get(get_usage))
+        .route("/api/usage/budget", post(set_usage_budget))
+        .route("/api/usage/reset", post(reset_usage))
         .route("/api/models/test", post(test_model_endpoint))
         .route("/api/models/discover", post(discover_models_endpoint))
         .route("/api/skills", get(list_skills))
@@ -160,6 +167,21 @@ async fn update_config(
     Ok(Json(new_cfg))
 }
 
+async fn get_usage(State(state): State<AppState>) -> Json<UsageSnapshot> {
+    Json(state.usage.snapshot().await)
+}
+
+async fn set_usage_budget(
+    State(state): State<AppState>,
+    Json(budget): Json<UsageBudget>,
+) -> Json<UsageSnapshot> {
+    Json(state.usage.set_budget(budget).await)
+}
+
+async fn reset_usage(State(state): State<AppState>) -> Json<UsageSnapshot> {
+    Json(state.usage.reset().await)
+}
+
 #[derive(Deserialize)]
 struct TestModelReq {
     preset: config::ModelPreset,
@@ -179,7 +201,7 @@ async fn test_model_endpoint(
     } else {
         cfg.api_key.trim().to_string()
     };
-    Json(agent::runtime::test_model_connection(&body.preset, &key).await)
+    Json(agent::runtime::test_model_connection(&body.preset, &key, Some(&state.usage)).await)
 }
 
 #[derive(Deserialize)]
@@ -332,7 +354,7 @@ async fn run_job(
 ) -> Result<Json<JobState>, (StatusCode, String)> {
     let skills_list = state.skills.read().await.clone();
     let cfg = state.config.read().await.clone();
-    let decision = agent::runtime::plan_request(&req, &skills_list, &cfg).await;
+    let decision = agent::runtime::plan_request(&req, &skills_list, &cfg, Some(&state.usage)).await;
 
     let skill = skills_list
         .into_iter()
@@ -370,6 +392,7 @@ async fn run_job(
         jobs: state.jobs.clone(),
         job_tx: state.job_tx.clone(),
         config: cfg,
+        usage: state.usage.clone(),
     };
 
     tokio::spawn(async move {

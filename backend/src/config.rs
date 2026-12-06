@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
+    AgyCli,
+    ClaudeCli,
+    GeminiCli,
     OpenaiCompatible,
     Anthropic,
     Gemini,
@@ -45,6 +48,9 @@ pub struct ModelPreset {
     pub model_name: String,
     #[serde(default)]
     pub api_key: String,
+    /// Reasoning effort: "low" | "medium" | "high" | "xhigh" | "max"
+    #[serde(default = "default_effort")]
+    pub reasoning_effort: String,
     #[serde(default)]
     pub intelligence_mode: IntelligenceMode,
     #[serde(default)]
@@ -57,6 +63,10 @@ pub struct ModelPreset {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_effort() -> String {
+    "high".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,7 +88,7 @@ impl Default for AppConfig {
         Self {
             host: "127.0.0.1".to_string(),
             port: 8420,
-            active_model_id: "openrouter-any".to_string(),
+            active_model_id: "agy-hydrogen-high".to_string(),
             api_key: std::env::var("OPENAI_API_KEY")
                 .or_else(|_| std::env::var("OPENROUTER_API_KEY"))
                 .unwrap_or_default(),
@@ -88,6 +98,62 @@ impl Default for AppConfig {
             extra_skill_dirs: Vec::new(),
             models: vec![
                 ModelPreset {
+                    id: "agy-hydrogen-high".to_string(),
+                    label: "Antigravity CLI — Gemini 4 Hydrogen (High)".to_string(),
+                    provider: "agy -p".to_string(),
+                    provider_kind: ProviderKind::AgyCli,
+                    base_url: "cli://agy".to_string(),
+                    model_name: "gemini-4-hydrogen".to_string(),
+                    api_key: String::new(),
+                    reasoning_effort: "high".to_string(),
+                    intelligence_mode: IntelligenceMode::Director,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Calls `agy -p --model gemini-4-hydrogen --effort high` using your CLI login".to_string(),
+                },
+                ModelPreset {
+                    id: "agy-neon-high".to_string(),
+                    label: "Antigravity CLI — Gemini 4 Neon (High)".to_string(),
+                    provider: "agy -p".to_string(),
+                    provider_kind: ProviderKind::AgyCli,
+                    base_url: "cli://agy".to_string(),
+                    model_name: "gemini-4-neon".to_string(),
+                    api_key: String::new(),
+                    reasoning_effort: "high".to_string(),
+                    intelligence_mode: IntelligenceMode::Director,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Calls `agy -p --model gemini-4-neon --effort high` if enabled on your CLI login".to_string(),
+                },
+                ModelPreset {
+                    id: "claude-cli-high".to_string(),
+                    label: "Claude Code CLI (claude -p · High)".to_string(),
+                    provider: "claude -p".to_string(),
+                    provider_kind: ProviderKind::ClaudeCli,
+                    base_url: "cli://claude".to_string(),
+                    model_name: "default".to_string(),
+                    api_key: String::new(),
+                    reasoning_effort: "high".to_string(),
+                    intelligence_mode: IntelligenceMode::Director,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Uses your active `claude -p` login with exact token & USD usage tracking".to_string(),
+                },
+                ModelPreset {
+                    id: "gemini-cli-hydrogen".to_string(),
+                    label: "Gemini CLI — Gemini 4 Hydrogen (gemini -p)".to_string(),
+                    provider: "gemini -p".to_string(),
+                    provider_kind: ProviderKind::GeminiCli,
+                    base_url: "cli://gemini".to_string(),
+                    model_name: "gemini-4-hydrogen".to_string(),
+                    api_key: String::new(),
+                    reasoning_effort: "high".to_string(),
+                    intelligence_mode: IntelligenceMode::Director,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Calls `gemini -p -m gemini-4-hydrogen -o json` via your Gemini CLI login".to_string(),
+                },
+                ModelPreset {
                     id: "openrouter-any".to_string(),
                     label: "OpenRouter (Any Frontier Model)".to_string(),
                     provider: "OpenRouter".to_string(),
@@ -95,6 +161,7 @@ impl Default for AppConfig {
                     base_url: "https://openrouter.ai/api/v1".to_string(),
                     model_name: "anthropic/claude-sonnet-4".to_string(),
                     api_key: std::env::var("OPENROUTER_API_KEY").unwrap_or_default(),
+                    reasoning_effort: "high".to_string(),
                     intelligence_mode: IntelligenceMode::Director,
                     supports_vision: true,
                     supports_tools: true,
@@ -102,12 +169,13 @@ impl Default for AppConfig {
                 },
                 ModelPreset {
                     id: "anthropic-claude".to_string(),
-                    label: "Claude Sonnet 4 (Anthropic Direct)".to_string(),
+                    label: "Claude Sonnet 4 (Anthropic API)".to_string(),
                     provider: "Anthropic".to_string(),
                     provider_kind: ProviderKind::Anthropic,
                     base_url: "https://api.anthropic.com".to_string(),
                     model_name: "claude-sonnet-4-20250514".to_string(),
                     api_key: std::env::var("ANTHROPIC_API_KEY").unwrap_or_default(),
+                    reasoning_effort: "high".to_string(),
                     intelligence_mode: IntelligenceMode::Director,
                     supports_vision: true,
                     supports_tools: true,
@@ -115,29 +183,17 @@ impl Default for AppConfig {
                 },
                 ModelPreset {
                     id: "google-gemini".to_string(),
-                    label: "Gemini 2.5 Pro (Google Direct)".to_string(),
+                    label: "Gemini 2.5 Pro (Google API)".to_string(),
                     provider: "Google AI".to_string(),
                     provider_kind: ProviderKind::Gemini,
                     base_url: "https://generativelanguage.googleapis.com".to_string(),
                     model_name: "gemini-2.5-pro".to_string(),
                     api_key: std::env::var("GEMINI_API_KEY").unwrap_or_default(),
+                    reasoning_effort: "high".to_string(),
                     intelligence_mode: IntelligenceMode::Director,
                     supports_vision: true,
                     supports_tools: true,
                     note: "Native Google Gemini API with multimodal keyframe inspection".to_string(),
-                },
-                ModelPreset {
-                    id: "openai-direct".to_string(),
-                    label: "GPT-4.1 / GPT-5 (OpenAI Direct)".to_string(),
-                    provider: "OpenAI".to_string(),
-                    provider_kind: ProviderKind::OpenaiCompatible,
-                    base_url: "https://api.openai.com/v1".to_string(),
-                    model_name: "gpt-4.1".to_string(),
-                    api_key: std::env::var("OPENAI_API_KEY").unwrap_or_default(),
-                    intelligence_mode: IntelligenceMode::Director,
-                    supports_vision: true,
-                    supports_tools: true,
-                    note: "OpenAI direct API in full Director mode".to_string(),
                 },
                 ModelPreset {
                     id: "qwen4-35b-a3b-local".to_string(),
@@ -147,23 +203,11 @@ impl Default for AppConfig {
                     base_url: "http://127.0.0.1:11434/v1".to_string(),
                     model_name: "qwen4:35b-a3b".to_string(),
                     api_key: String::new(),
+                    reasoning_effort: "medium".to_string(),
                     intelligence_mode: IntelligenceMode::Router,
                     supports_vision: false,
                     supports_tools: true,
                     note: "Compact router mode optimized for local MoE models".to_string(),
-                },
-                ModelPreset {
-                    id: "lmstudio-local".to_string(),
-                    label: "LM Studio / Custom Local Endpoint".to_string(),
-                    provider: "LM Studio".to_string(),
-                    provider_kind: ProviderKind::OpenaiCompatible,
-                    base_url: "http://127.0.0.1:1234/v1".to_string(),
-                    model_name: "local-model".to_string(),
-                    api_key: String::new(),
-                    intelligence_mode: IntelligenceMode::Router,
-                    supports_vision: false,
-                    supports_tools: true,
-                    note: "Any OpenAI-compatible local server on port 1234".to_string(),
                 },
                 ModelPreset {
                     id: "deterministic-rust".to_string(),
@@ -173,6 +217,7 @@ impl Default for AppConfig {
                     base_url: String::new(),
                     model_name: "deterministic".to_string(),
                     api_key: String::new(),
+                    reasoning_effort: "low".to_string(),
                     intelligence_mode: IntelligenceMode::Off,
                     supports_vision: false,
                     supports_tools: false,
