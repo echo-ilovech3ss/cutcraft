@@ -254,6 +254,7 @@ async fn call_agy_cli(
     let effort = normalize_agy_effort(&preset.reasoning_effort);
 
     let mut cmd = Command::new("agy");
+    scrub_t3_sandbox_env(&mut cmd);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -428,6 +429,7 @@ async fn call_gemini_cli(
         Command::new("gemini")
     };
 
+    scrub_t3_sandbox_env(&mut cmd);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -497,6 +499,35 @@ fn normalize_agy_effort(s: &str) -> &'static str {
         "xhigh" => "xhigh",
         "max" => "max",
         _ => "high",
+    }
+}
+
+/// If CutCraft was launched from inside a T3 Code agent shell, scrub the inherited
+/// T3 sandbox env vars so `agy -p` and `gemini -p` use the user's real CLI login.
+fn scrub_t3_sandbox_env(cmd: &mut Command) {
+    let is_t3_sandbox = std::env::var("GEMINI_HOME")
+        .map(|v| v.contains(".t3"))
+        .unwrap_or(false)
+        || std::env::var("ANTIGRAVITY_APP_DATA_DIR")
+            .map(|v| v.contains(".t3"))
+            .unwrap_or(false);
+
+    if is_t3_sandbox {
+        for key in [
+            "GEMINI_HOME",
+            "ANTIGRAVITY_APP_DATA_DIR",
+            "ANTIGRAVITY_AGENT",
+            "ANTIGRAVITY_LS_ADDRESS",
+            "ANTIGRAVITY_LS_VERSION",
+            "ANTIGRAVITY_CSRF_TOKEN",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "ANTIGRAVITY_TRAJECTORY_ID",
+            "ANTIGRAVITY_SOURCE_METADATA",
+            "ANTIGRAVITY_AGENTAPI_EXE",
+            "AGY_ACP_FORCE_FILE_STORAGE",
+        ] {
+            cmd.env_remove(key);
+        }
     }
 }
 
@@ -836,7 +867,9 @@ pub async fn discover_remote_models(
         ProviderKind::Deterministic => Ok(vec!["deterministic".into()]),
         ProviderKind::AgyCli => {
             // Try `agy models` live; fallback to known Antigravity model IDs if not signed in yet
-            if let Ok(out) = Command::new("agy")
+            let mut cmd = Command::new("agy");
+            scrub_t3_sandbox_env(&mut cmd);
+            if let Ok(out) = cmd
                 .arg("models")
                 .stdin(Stdio::null())
                 .output()
