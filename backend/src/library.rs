@@ -244,22 +244,16 @@ impl Library {
         let out = self.root.join(format!("{}.mp4", stem));
         self.update(id, |it| it.status = LibraryStatus::Downloading, true).await;
 
-        // Subtitles first (small) so they sit beside the video as a sidecar the edit
-        // pipelines auto-discover for hook quotes.
-        if let Some(sub) = &req.subtitle_url {
-            let remap = (!req.segments.is_empty()).then_some(req.segments.as_slice());
-            match fetch_subtitle(http, sub, &req.headers, &self.root.join(&stem), req.start_sec, remap).await {
-                Ok(p) => {
-                    let ps = downloader::strip_win_prefix(&p);
-                    self.update(id, |it| it.subtitle_path = Some(ps), false).await;
-                }
-                Err(e) => tracing::info!("subtitle fetch skipped: {}", e),
-            }
-        }
-
         let looks_like_page = !is_probably_media(&req.url);
+        let mut actual_segs: Option<Vec<(f64, f64)>> = None;
         let mut result = if !req.segments.is_empty() && !looks_like_page {
-            self.grab_segments(id, req, &stem, &out).await
+            match self.grab_segments(id, req, &stem, &out).await {
+                Ok(segs) => {
+                    actual_segs = Some(segs);
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
         } else if looks_like_page {
             Err(anyhow::anyhow!("page url"))
         } else {
@@ -277,6 +271,20 @@ impl Library {
             }
             if let Err(yt_err) = self.yt_dlp_grab(req, &out).await {
                 bail!("ffmpeg: {:#} — yt-dlp: {:#}", ff_err, yt_err);
+            }
+        }
+
+        // Remap subtitles AFTER grabbing segments using actual probed part durations for frame-exact lip-sync
+        if let Some(sub) = &req.subtitle_url {
+            let remap_slice = actual_segs
+                .as_deref()
+                .or_else(|| (!req.segments.is_empty()).then_some(req.segments.as_slice()));
+            match fetch_subtitle(http, sub, &req.headers, &self.root.join(&stem), req.start_sec, remap_slice).await {
+                Ok(p) => {
+                    let ps = downloader::strip_win_prefix(&p);
+                    self.update(id, |it| it.subtitle_path = Some(ps), false).await;
+                }
+                Err(e) => tracing::info!("subtitle fetch skipped: {}", e),
             }
         }
 
@@ -392,30 +400,21 @@ impl Library {
         Ok(())
     }
 
-    /// Grab each highlight window (stream copy, falling back to a transcode) and
-    /// concatenate them into `out`.
-    async fn grab_segments(&self, id: &str, req: &IngestRequest, stem: &str, out: &Path) -> Result<()> {
-        if req.reencode {
-            return self.grab_parts(id, req, stem, out, true).await;
-        }
-        match self.grab_parts(id, req, stem, out, false).await {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                tracing::info!("segment copy failed ({:#}); transcoding parts", e);
-                self.grab_parts(id, req, stem, out, true).await
-            }
-        }
+    /// Grab each highlight window (transcoded for frame-accurate GOP alignment & A/V sync)
+    /// and concatenate them into `out`, returning the actual `(source_start, actual_dur)` per chunk.
+    async fn grab_segments(&self, id: &str, req: &IngestRequest, stem: &str, out: &Path) -> Result<Vec<(f64, f64)>> {
+        self.grab_parts(id, req, stem, out, true).await
     }
 
-    /// Grab every window (three at a time) into `<stem>_parts/`, then concat.
-    async fn grab_parts(&self, id: &str, req: &IngestRequest, stem: &str, out: &Path, transcode: bool) -> Result<()> {
+    /// Grab every window (three at a time) into `<stem>_parts/`, probe actual durations, then concat.
+    async fn grab_parts(&self, id: &str, req: &IngestRequest, stem: &str, out: &Path, transcode: bool) -> Result<Vec<(f64, f64)>> {
         use futures_util::StreamExt;
         let n = req.segments.len();
         let dir = self.root.join(format!("{}_parts", stem));
         let _ = tokio::fs::remove_dir_all(&dir).await;
         tokio::fs::create_dir_all(&dir).await?;
         let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        type PartFut = std::pin::Pin<Box<dyn std::future::Future<Output = Result<(usize, PathBuf)>> + Send>>;
+        type PartFut = std::pin::Pin<Box<dyn std::future::Future<Output = Result<(usize, f64, PathBuf)>> + Send>>;
         let mut jobs: Vec<PartFut> = Vec::with_capacity(n);
         for (i, (start, dur)) in req.segments.iter().copied().enumerate() {
             let seg = IngestRequest {
@@ -436,15 +435,28 @@ impl Library {
                     .with_context(|| format!("segment {} of {}", i + 1, n));
                 let k = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 lib.update(&id, |it| it.progress_pct = (k as f32 / n as f32 * 96.0).min(96.0), false).await;
-                r.map(|_| (i, part))
+                r?;
+                let actual_d = downloader::probe_media(&part)
+                    .await
+                    .ok()
+                    .map(|p| p.duration_sec)
+                    .filter(|d| *d > 0.1)
+                    .unwrap_or(dur);
+                Ok((i, actual_d, part))
             }));
         }
-        let results: Vec<Result<(usize, PathBuf)>> =
+        let results: Vec<Result<(usize, f64, PathBuf)>> =
             futures_util::stream::iter(jobs).buffer_unordered(3).collect().await;
-        let mut parts: Vec<(usize, PathBuf)> = results.into_iter().collect::<Result<_>>()?;
-        parts.sort_by_key(|(i, _)| *i);
-        let parts: Vec<PathBuf> = parts.into_iter().map(|(_, p)| p).collect();
-        self.concat_parts(&dir, &parts, out, transcode).await
+        let mut parts: Vec<(usize, f64, PathBuf)> = results.into_iter().collect::<Result<_>>()?;
+        parts.sort_by_key(|(i, _, _)| *i);
+        let actual_segs: Vec<(f64, f64)> = parts
+            .iter()
+            .zip(req.segments.iter())
+            .map(|((_, ad, _), (st, _))| (*st, *ad))
+            .collect();
+        let part_paths: Vec<PathBuf> = parts.into_iter().map(|(_, _, p)| p).collect();
+        self.concat_parts(&dir, &part_paths, out, transcode).await?;
+        Ok(actual_segs)
     }
 
     async fn concat_parts(&self, dir: &Path, parts: &[PathBuf], out: &Path, already_uniform: bool) -> Result<()> {

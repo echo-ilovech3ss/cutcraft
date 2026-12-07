@@ -1197,7 +1197,7 @@ def build_ffmpeg_audio_args(
         src_in: Optional[float]
         src_out: Optional[float]
         volume_db: float
-        is_sfx: bool
+        role: str  # "music" | "dialogue" | "sfx"
 
     events: List[AudioEvent] = []
     audio_probe_cache: Dict[str, bool] = {}
@@ -1210,8 +1210,9 @@ def build_ffmpeg_audio_args(
             audio_probe_cache[np_] = _probe_has_audio(np_)
         return audio_probe_cache[np_]
 
-    # 1. Timeline audio tracks (A1 music / speech / reference)
+    # 1. Timeline audio tracks (A1 music + A3 dialogue)
     for track in timeline.get("audio_tracks") or []:
+        tname = str(track.get("name") or "").lower()
         for clip in track.get("clips") or []:
             asset = assets_by_id.get(clip.get("asset_id", ""))
             if not asset:
@@ -1228,7 +1229,11 @@ def build_ffmpeg_audio_args(
             if src_out <= src_in + 0.02:
                 src_out = src_in + clip_len
             vol_db = float(clip.get("volume_db") if clip.get("volume_db") is not None else 0.0)
-            events.append(AudioEvent(p, s_start, src_in, src_out, vol_db, is_sfx=False))
+            cname = str(clip.get("name") or "").lower()
+            clabel = str(clip.get("label") or "").lower()
+            cid = str(clip.get("id") or "").lower()
+            is_dlg = "dialogue" in tname or "dialogue" in cname or "dialogue" in clabel or cid.startswith("a3-")
+            events.append(AudioEvent(p, s_start, src_in, src_out, vol_db, role=("dialogue" if is_dlg else "music")))
 
     # 2. Auto-SFX cues from spec.json
     for cue in sfx_cues or []:
@@ -1239,7 +1244,7 @@ def build_ffmpeg_audio_args(
         if start_sec >= total_dur:
             continue
         vol_db = float(cue.get("volume_db") if cue.get("volume_db") is not None else -3.0)
-        events.append(AudioEvent(p, start_sec, None, None, vol_db, is_sfx=True))
+        events.append(AudioEvent(p, start_sec, None, None, vol_db, role="sfx"))
 
     if not events:
         return [], None, False
@@ -1270,7 +1275,9 @@ def build_ffmpeg_audio_args(
             outs = "".join(f"[in_{in_idx}_{k}]" for k in range(cnt))
             filter_parts.append(f"[{in_idx}:a]asplit={cnt}{outs}")
 
-    mix_labels: List[str] = []
+    music_labels: List[str] = []
+    dlg_labels: List[str] = []
+    sfx_labels: List[str] = []
     for idx, ev in enumerate(events):
         in_idx = path_to_input_idx[ev.path]
         if path_use_counts[ev.path] > 1:
@@ -1285,6 +1292,10 @@ def build_ffmpeg_audio_args(
             chain.append(f"atrim=start={ev.src_in:.4f}:end={ev.src_out:.4f}")
         chain.append("asetpts=PTS-STARTPTS")
         chain.append("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo")
+        if ev.role == "dialogue":
+            # Clean spoken clarity: roll off low rumble and bring dialogue level up clearly
+            chain.append("highpass=f=85")
+            chain.append("acompressor=threshold=-16dB:ratio=2.5:attack=10:release=140:makeup=1.5")
         if abs(ev.volume_db) > 0.05:
             chain.append(f"volume={ev.volume_db:.2f}dB")
         delay_ms = int(round(ev.start_sec * 1000.0))
@@ -1293,20 +1304,55 @@ def build_ffmpeg_audio_args(
 
         out_lbl = f"[m{idx}]"
         filter_parts.append(f"{src_label}{','.join(chain)}{out_lbl}")
-        mix_labels.append(out_lbl)
+        if ev.role == "music":
+            music_labels.append(out_lbl)
+        elif ev.role == "dialogue":
+            dlg_labels.append(out_lbl)
+        else:
+            sfx_labels.append(out_lbl)
+
+    final_mix_inputs: List[str] = []
+    if music_labels and dlg_labels:
+        if len(music_labels) == 1:
+            mus_src = music_labels[0]
+        else:
+            filter_parts.append(
+                f"{''.join(music_labels)}amix=inputs={len(music_labels)}:duration=longest:dropout_transition=0:normalize=0[mus_raw]"
+            )
+            mus_src = "[mus_raw]"
+        filter_parts.append(f"{mus_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f}[mus_pad]")
+
+        if len(dlg_labels) == 1:
+            dlg_src = dlg_labels[0]
+        else:
+            filter_parts.append(
+                f"{''.join(dlg_labels)}amix=inputs={len(dlg_labels)}:duration=longest:dropout_transition=0:normalize=0[dlg_raw]"
+            )
+            dlg_src = "[dlg_raw]"
+        filter_parts.append(
+            f"{dlg_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},asplit=2[dlg_sc][dlg_mix]"
+        )
+        # Sidechain-duck the music bed whenever character dialogue speaks, then swell right back on the beat
+        filter_parts.append(
+            "[mus_pad][dlg_sc]sidechaincompress=threshold=0.018:ratio=7:attack=35:release=260:makeup=1.0[mus_ducked]"
+        )
+        final_mix_inputs.extend(["[mus_ducked]", "[dlg_mix]"])
+        final_mix_inputs.extend(sfx_labels)
+    else:
+        final_mix_inputs = music_labels + dlg_labels + sfx_labels
 
     fade_dur = min(0.25, max(0.05, total_dur * 0.05))
     fade_st = max(0.0, total_dur - fade_dur)
 
-    if len(mix_labels) == 1:
+    if len(final_mix_inputs) == 1:
         filter_parts.append(
-            f"{mix_labels[0]}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
+            f"{final_mix_inputs[0]}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )
     else:
-        joined = "".join(mix_labels)
+        joined = "".join(final_mix_inputs)
         filter_parts.append(
-            f"{joined}amix=inputs={len(mix_labels)}:duration=longest:dropout_transition=0:normalize=0,"
+            f"{joined}amix=inputs={len(final_mix_inputs)}:duration=longest:dropout_transition=0:normalize=0,"
             f"alimiter=limit=0.95,apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )

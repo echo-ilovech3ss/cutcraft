@@ -12,6 +12,7 @@ use crate::models::{
 };
 use crate::pipeline::clip_miner::{ClipSheet, HeroCandidate};
 use crate::pipeline::sfx::SfxBankPaths;
+use crate::pipeline::subtitles::DialogueBeat;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
@@ -443,6 +444,7 @@ pub struct PlanInputs<'a> {
     pub top_title: Option<&'a str>,
     pub bottom_tag: Option<&'a str>,
     pub caption_anim: Option<&'a str>,
+    pub story_beats: &'a [DialogueBeat],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -553,10 +555,81 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     cut_times.sort_by(|a, b| a.total_cmp(b));
     cut_times.dedup_by(|a, b| (*a - *b).abs() < 0.20);
 
-    // slot boundaries
+    // ---- dialogue story anchors (Act 1 intro hook + post-drop payoff beat) ----------
+    let asset0_has_audio = inp.probes.first().map(|p| p.has_audio).unwrap_or(false);
+    let use_story_dialogue = inp.dialogue_hook && asset0_has_audio && !inp.story_beats.is_empty();
+    let act1_beat: Option<&DialogueBeat> = if use_story_dialogue {
+        inp.story_beats
+            .iter()
+            .filter(|b| b.duration_sec <= (drop + 0.6).max(2.8))
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+            .or_else(|| inp.story_beats.first())
+    } else {
+        None
+    };
+    let payoff_beat: Option<&DialogueBeat> = if let Some(b1) = act1_beat {
+        inp.story_beats
+            .iter()
+            .filter(|b| (b.start_sec - b1.start_sec).abs() >= 2.2)
+            .filter(|b| b.duration_sec <= ((total - drop) * 0.42).clamp(1.6, 4.2))
+            .max_by(|a, b| {
+                let ca = if a.start_sec > b1.start_sec { 0.45 } else { 0.0 };
+                let cb = if b.start_sec > b1.start_sec { 0.45 } else { 0.0 };
+                (a.score + ca).total_cmp(&(b.score + cb))
+            })
+    } else {
+        None
+    };
+
+    // slot boundaries (coalesce continuous spoken windows on Act 1 + Payoff beat)
     let mut bounds = vec![0.0];
     bounds.extend(cut_times.iter().copied().filter(|t| *t > 0.3 && *t < total - 0.3));
     bounds.push(total);
+    if act1_beat.is_some() {
+        // Keep Act 1 (0..drop) as 1 or 2 continuous dialogue shots so words never chop mid-syllable
+        let pre_cuts: Vec<f64> = bounds
+            .iter()
+            .copied()
+            .filter(|t| *t > 0.05 && *t < drop - 0.05)
+            .collect();
+        if pre_cuts.len() >= 2 {
+            let keep_mid = pre_cuts[pre_cuts.len() / 2];
+            bounds.retain(|t| *t <= 0.05 || *t >= drop - 0.05 || (*t - keep_mid).abs() < 1e-4);
+        }
+    }
+    let mut payoff_slot_range: Option<(f64, f64)> = None;
+    if let Some(pb) = payoff_beat {
+        let post_start = drop + ((total - drop) * 0.42).max(2.6);
+        let post_end_limit = total - 1.25;
+        if let Some(p0_idx) = bounds.iter().position(|t| *t >= post_start && *t < post_end_limit - 1.5) {
+            let p_st = bounds[p0_idx];
+            let target_len = (pb.duration_sec + 0.15).clamp(1.6, 3.8);
+            let mut p_end_idx = p0_idx + 1;
+            while p_end_idx + 1 < bounds.len()
+                && bounds[p_end_idx] - p_st < target_len - 0.15
+                && bounds[p_end_idx + 1] <= post_end_limit
+            {
+                p_end_idx += 1;
+            }
+            let p_en = bounds[p_end_idx];
+            if p_en - p_st >= 1.35 && p_en <= post_end_limit + 0.05 {
+                // Keep at most 1 beat punch cut inside the payoff window so lip-sync audio stays continuous
+                let inner: Vec<f64> = bounds[p0_idx + 1..p_end_idx].to_vec();
+                let mid_keep = if p_en - p_st >= 2.6 && !inner.is_empty() {
+                    Some(inner[inner.len() / 2])
+                } else {
+                    None
+                };
+                bounds.retain(|t| {
+                    *t <= p_st + 1e-4
+                        || *t >= p_en - 1e-4
+                        || mid_keep.map(|m| (*t - m).abs() < 1e-4).unwrap_or(false)
+                });
+                payoff_slot_range = Some((p_st, p_en));
+            }
+        }
+    }
+
     let slots: Vec<(f64, f64, Phase)> = bounds
         .windows(2)
         .map(|w| {
@@ -650,33 +723,63 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     let mut clip_fx = serde_json::Map::new();
     let mut reuse_count: HashMap<usize, usize> = HashMap::new();
     let mut ramp_toggle = false;
+    let act1_anchor_in = act1_beat.map(|b| {
+        let probe0_dur = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0);
+        let max_start = (probe0_dur - drop - 0.1).max(0.0);
+        (b.start_sec - 0.12).clamp(0.0, max_start)
+    });
+    let payoff_anchor_in = payoff_beat.zip(payoff_slot_range).map(|(b, (ps, pe))| {
+        let probe0_dur = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0);
+        let max_start = (probe0_dur - (pe - ps) - 0.1).max(0.0);
+        (b.start_sec - 0.12).clamp(0.0, max_start)
+    });
+
     for (i, ((st, en, ph), pick)) in slots.iter().zip(picks.iter()).enumerate() {
         let d = (en - st).max(0.05);
-        let (asset_idx, src_in, src_out, label) = match pick.and_then(|p| cands.get(p).map(|c| (p, c))) {
-            Some((pi, c)) => {
-                let probe = &inp.probes[c.asset_index.min(inp.probes.len().saturating_sub(1))];
-                let a_dur = probe.duration_sec.max(0.1);
-                let reuse = *reuse_count.entry(pi).or_insert(0);
-                *reuse_count.get_mut(&pi).unwrap() += 1;
-                let center = (c.start_sec + c.end_sec) * 0.5 + reuse as f64 * c.duration_sec.max(1.0) * 0.6;
-                let (si, so) = if a_dur <= d + 0.6 {
-                    (0.0, a_dur)
-                } else {
-                    let si = (center - d * 0.5).clamp(0.3, a_dur - d - 0.3);
-                    (si, si + d)
-                };
-                (c.asset_index, si, so, format!("{} · {}", c.mood, c.framing))
-            }
-            None => {
-                let probe = &inp.probes[i % inp.probes.len().max(1)];
-                let a_dur = probe.duration_sec.max(0.1);
-                let si = ((i as f64 * 3.7) % (a_dur - d).max(0.1)).max(0.0);
-                (i % inp.probes.len().max(1), si, (si + d).min(a_dur), "fallback".to_string())
+        let in_act1_dialogue = act1_anchor_in.is_some() && *en <= drop + 0.05;
+        let in_payoff_dialogue = payoff_anchor_in.is_some()
+            && payoff_slot_range.map(|(ps, pe)| *st >= ps - 0.01 && *en <= pe + 0.01).unwrap_or(false);
+        let is_spoken_slot = in_act1_dialogue || in_payoff_dialogue;
+
+        let (asset_idx, src_in, src_out, label) = if in_act1_dialogue {
+            let a0 = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0).max(0.1);
+            let base = act1_anchor_in.unwrap_or(0.0);
+            let si = (base + *st).clamp(0.0, (a0 - d).max(0.0));
+            (0usize, si, (si + d).min(a0), "story_hook · dialogue".to_string())
+        } else if in_payoff_dialogue {
+            let a0 = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0).max(0.1);
+            let (ps, _) = payoff_slot_range.unwrap();
+            let base = payoff_anchor_in.unwrap_or(0.0);
+            let si = (base + (*st - ps)).clamp(0.0, (a0 - d).max(0.0));
+            (0usize, si, (si + d).min(a0), "story_payoff · dialogue".to_string())
+        } else {
+            match pick.and_then(|p| cands.get(p).map(|c| (p, c))) {
+                Some((pi, c)) => {
+                    let probe = &inp.probes[c.asset_index.min(inp.probes.len().saturating_sub(1))];
+                    let a_dur = probe.duration_sec.max(0.1);
+                    let reuse = *reuse_count.entry(pi).or_insert(0);
+                    *reuse_count.get_mut(&pi).unwrap() += 1;
+                    let center = (c.start_sec + c.end_sec) * 0.5 + reuse as f64 * c.duration_sec.max(1.0) * 0.6;
+                    let (si, so) = if a_dur <= d + 0.6 {
+                        (0.0, a_dur)
+                    } else {
+                        let si = (center - d * 0.5).clamp(0.3, a_dur - d - 0.3);
+                        (si, si + d)
+                    };
+                    (c.asset_index, si, so, format!("{} · {}", c.mood, c.framing))
+                }
+                None => {
+                    let probe = &inp.probes[i % inp.probes.len().max(1)];
+                    let a_dur = probe.duration_sec.max(0.1);
+                    let si = ((i as f64 * 3.7) % (a_dur - d).max(0.1)).max(0.0);
+                    (i % inp.probes.len().max(1), si, (si + d).min(a_dur), "fallback".to_string())
+                }
             }
         };
         let asset = &assets[asset_idx.min(assets.len() - 1)];
         let cover = (SEQ_W / asset.width as f64).max(SEQ_H / asset.height as f64) * 100.0;
-        let ramp = style.ramps
+        let ramp = !is_spoken_slot
+            && style.ramps
             && d >= 0.85
             && match ph {
                 Phase::Drop => true,
@@ -861,18 +964,66 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
         });
     }
 
-    // Optional synchronized dialogue hook on A3 (matches Shot 1's source_in/out before drop)
+    // Synchronized character dialogue on A3: continuous pre-drop scene + post-drop payoff punchline
     if inp.dialogue_hook {
-        let hook_clips: Vec<ClipItem> = clips
-            .iter()
-            .take_while(|c| c.start_sec < drop - 0.15)
-            .filter(|c| assets.iter().find(|a| a.id == c.asset_id).map(|a| a.has_audio).unwrap_or(false))
-            .filter(|c| (c.speed - 1.0).abs() < 0.35)
-            .enumerate()
-            .map(|(idx, c)| {
+        let mut dlg_clips: Vec<ClipItem> = Vec::new();
+        if act1_anchor_in.is_some() {
+            // Merge contiguous Act 1 video shots into 1 seamless unbroken audio take
+            let act1_shots: Vec<&ClipItem> = clips.iter().take_while(|c| c.end_sec <= drop + 0.05).collect();
+            if let (Some(first), Some(last)) = (act1_shots.first(), act1_shots.last()) {
+                dlg_clips.push(ClipItem {
+                    id: "a3-dlg-act1".into(),
+                    name: "Dialogue Act 1".into(),
+                    asset_id: first.asset_id.clone(),
+                    start_sec: first.start_sec,
+                    end_sec: last.end_sec,
+                    source_in_sec: first.source_in_sec,
+                    source_out_sec: last.source_out_sec,
+                    speed: 1.0,
+                    motion: None,
+                    opacity: None,
+                    volume_db: Some(2.5),
+                    label: Some("Dialogue hook".into()),
+                    notes: Some("Continuous character dialogue scene".into()),
+                    linked_clip_id: Some(first.id.clone()),
+                });
+            }
+            if let Some((ps, pe)) = payoff_slot_range {
+                let pay_shots: Vec<&ClipItem> = clips
+                    .iter()
+                    .filter(|c| c.start_sec >= ps - 0.01 && c.end_sec <= pe + 0.01)
+                    .collect();
+                if let (Some(first), Some(last)) = (pay_shots.first(), pay_shots.last()) {
+                    dlg_clips.push(ClipItem {
+                        id: "a3-dlg-payoff".into(),
+                        name: "Dialogue Payoff".into(),
+                        asset_id: first.asset_id.clone(),
+                        start_sec: first.start_sec,
+                        end_sec: last.end_sec,
+                        source_in_sec: first.source_in_sec,
+                        source_out_sec: last.source_out_sec,
+                        speed: 1.0,
+                        motion: None,
+                        opacity: None,
+                        volume_db: Some(3.0),
+                        label: Some("Dialogue payoff".into()),
+                        notes: Some("Post-drop character reply/punchline".into()),
+                        linked_clip_id: Some(first.id.clone()),
+                    });
+                }
+            }
+        } else {
+            // Fallback when no SRT subtitles exist: keep pre-drop original clip dialogue on A3
+            for (idx, c) in clips
+                .iter()
+                .take_while(|c| c.start_sec < drop - 0.15)
+                .filter(|c| assets.iter().find(|a| a.id == c.asset_id).map(|a| a.has_audio).unwrap_or(false))
+                .filter(|c| (c.speed - 1.0).abs() < 0.35)
+                .enumerate()
+            {
                 let end_t = c.end_sec.min(drop);
                 let span = ((end_t - c.start_sec) * c.speed).max(0.05);
-                ClipItem {
+                dlg_clips.push(ClipItem {
                     id: format!("a3-dlg-{}", idx + 1),
                     name: format!("Dialogue {}", idx + 1),
                     asset_id: c.asset_id.clone(),
@@ -883,18 +1034,18 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
                     speed: 1.0,
                     motion: None,
                     opacity: None,
-                    volume_db: Some(1.0),
+                    volume_db: Some(2.0),
                     label: Some("Dialogue hook".into()),
                     notes: Some("Synchronized pre-drop spoken hook".into()),
                     linked_clip_id: Some(c.id.clone()),
-                }
-            })
-            .collect();
-        if !hook_clips.is_empty() {
+                });
+            }
+        }
+        if !dlg_clips.is_empty() {
             audio_tracks.push(Track {
                 index: audio_tracks.len() + 1,
-                name: format!("A{} - Dialogue Hook", audio_tracks.len() + 1),
-                clips: hook_clips,
+                name: format!("A{} - Dialogue", audio_tracks.len() + 1),
+                clips: dlg_clips,
                 transitions: vec![],
             });
         }
@@ -1170,6 +1321,7 @@ mod tests {
             top_title: None,
             bottom_tag: None,
             caption_anim: None,
+            story_beats: &[],
         });
         let fx = &tl.metadata["fx"];
         let drop = fx["drop_sec"].as_f64().unwrap();
@@ -1199,5 +1351,66 @@ mod tests {
         assert_eq!(infer_style("anime AMV"), Some("anime"));
         assert_eq!(style_by_id("amv").id, "anime");
         assert_eq!(style_by_id("nope").id, "velocity");
+    }
+
+    #[test]
+    fn dialogue_story_mode_adds_act1_and_payoff_a3_tracks() {
+        let probes = vec![probe("show.mp4", 180.0, 1920, 1080)];
+        let music = probe("song.wav", 60.0, 0, 0);
+        let sheet = ClipSheet {
+            total_source_sec: 180.0,
+            source_count: 1,
+            candidates: (0..12).map(|i| cand(i, i as f64 * 12.0 + 3.0, 0.5, 0.5)).collect(),
+        };
+        let beats: Vec<f64> = (0..120).map(|i| i as f64 * 0.5).collect();
+        let analysis = AudioAnalysis {
+            bpm: 120.0,
+            beats_sec: beats,
+            strong_onsets_sec: vec![],
+            speech_segments: vec![],
+            silence_segments: vec![],
+            duration_sec: 60.0,
+        };
+        let story = vec![
+            DialogueBeat {
+                start_sec: 19.0,
+                end_sec: 22.8,
+                duration_sec: 3.8,
+                text: "Am I dead? You're wearing my ring.".into(),
+                score: 8.5,
+                is_exchange: true,
+            },
+            DialogueBeat {
+                start_sec: 104.0,
+                end_sec: 107.0,
+                duration_sec: 3.0,
+                text: "Well, he's trust. I'm arrogance.".into(),
+                score: 7.9,
+                is_exchange: false,
+            },
+        ];
+        let style = style_by_id("velocity");
+        let tl = plan_edit(PlanInputs {
+            sheet: &sheet,
+            probes: &probes,
+            music: Some(MusicBed { probe: &music, offset_sec: 0.0, drop_song_sec: Some(4.0) }),
+            analysis: &analysis,
+            style,
+            selected: None,
+            target_sec: 16.0,
+            sfx: &SfxBankPaths::default(),
+            name: "StoryTest".into(),
+            dialogue_hook: true,
+            framing_override: None,
+            animation_level: None,
+            top_title: None,
+            bottom_tag: None,
+            caption_anim: None,
+            story_beats: &story,
+        });
+        let dlg_track = tl.audio_tracks.iter().find(|t| t.name.contains("Dialogue")).expect("A3 dialogue track");
+        assert!(dlg_track.clips.len() >= 2, "expected Act 1 + Payoff dialogue clips, got {}", dlg_track.clips.len());
+        assert!((dlg_track.clips[0].source_in_sec - 18.88).abs() < 0.25);
+        assert!(dlg_track.clips[1].start_sec >= 4.0);
     }
 }

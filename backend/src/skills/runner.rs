@@ -639,7 +639,9 @@ async fn run_niche_edit_pipeline(
         if p.exists() {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             if matches!(ext.as_str(), "srt" | "vtt" | "lrc") {
-                subtitle_paths.push(p);
+                if !subtitle_paths.contains(&p) {
+                    subtitle_paths.push(p);
+                }
                 continue;
             }
             if let Ok(pr) = downloader::probe_media(&p).await {
@@ -1511,7 +1513,9 @@ async fn run_universal_edit(
         }
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
         if matches!(ext.as_str(), "srt" | "vtt" | "lrc") {
-            subtitle_paths.push(p);
+            if !subtitle_paths.contains(&p) {
+                subtitle_paths.push(p);
+            }
             continue;
         }
         if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
@@ -1749,16 +1753,20 @@ async fn run_universal_edit(
         .get("dialogue_hook")
         .and_then(|v| v.as_bool())
         .unwrap_or_else(|| {
-            music_mode == "dialogue_drop"
-                || (!sub_lines.is_empty() && matches!(style.id, "cinematic" | "dark_psych" | "story"))
+            music_mode != "beat"
+                && (!sub_lines.is_empty() || video_probes.iter().any(|p| p.has_audio))
         });
+    let story_beats = subtitles::extract_story_beats(
+        &sub_lines,
+        video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0),
+        8,
+    );
     let framing_override = opt_str(req, "framing");
     let animation_level = opt_str(req, "animation_level");
     let caption_anim = opt_str(req, "caption_anim");
-    let curated_top = curated.as_ref().and_then(|c| c.top_title.as_deref());
-    let curated_bot = curated.as_ref().and_then(|c| c.bottom_tag.as_deref());
-    let top_title = opt_str(req, "top_title").or(curated_top);
-    let bottom_tag = opt_str(req, "bottom_tag").or(curated_bot);
+    // Only render top header / bottom watermark if explicitly requested; default frames stay clean
+    let top_title = opt_str(req, "top_title");
+    let bottom_tag = opt_str(req, "bottom_tag");
     let mut timeline = edit_planner::plan_edit(edit_planner::PlanInputs {
         sheet: &sheet,
         probes: &video_probes,
@@ -1775,6 +1783,7 @@ async fn run_universal_edit(
         top_title,
         bottom_tag,
         caption_anim,
+        story_beats: &story_beats,
     });
     if let Some(bw) = req.options.get("bw_post_drop").and_then(|v| v.as_bool()) {
         if let Some(fx_obj) = timeline.metadata.get_mut("fx").and_then(|v| v.as_object_mut()) {
@@ -1782,62 +1791,111 @@ async fn run_universal_edit(
         }
     }
 
-    // Captions: explicit option > director hooks > subtitle hook quotes
+    // Captions: explicit option > exact V1-to-SRT lip-synced spoken lines > curator fallback
     let captions_mode = opt_str(req, "captions_mode").unwrap_or("auto");
-    let mut caption_lines: Vec<String> = opt_str(req, "captions")
+    let explicit_captions: Vec<String> = opt_str(req, "captions")
         .map(|s| s.split('|').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
         .unwrap_or_default();
-    if caption_lines.is_empty() {
-        if let Some(c) = &curated {
-            caption_lines = c.hook_captions.clone();
-        }
-    }
-    if caption_lines.is_empty() && matches!(style.id, "story" | "dark_psych" | "aesthetic" | "cinematic" | "velocity" | "anime" | "hype" | "meme") {
-        caption_lines = hook_quotes.iter().take(6).map(|q| q.text.clone()).collect();
-    } else if caption_lines.is_empty() && !matches!(style.id, "horror") {
-        caption_lines = hook_quotes.iter().take(2).map(|q| q.text.clone()).collect();
-    }
-    if captions_mode == "hook_only" && opt_str(req, "captions").is_none() && caption_lines.len() > 1 {
-        caption_lines.truncate(1);
-    }
-    if !caption_lines.is_empty()
-        && captions_mode != "none"
+    if !captions_mode.eq_ignore_ascii_case("none")
         && req.options.get("captions_off").and_then(|v| v.as_bool()) != Some(true)
     {
-        let drop = timeline.metadata["fx"]["drop_sec"].as_f64().unwrap_or(timeline.duration_sec * 0.3);
-        let max_words_per_pop = if matches!(style.id, "velocity" | "anime" | "hype" | "meme" | "story") {
-            2usize
+        let max_words_per_pop = if matches!(style.id, "velocity" | "anime" | "hype" | "meme") {
+            3usize
         } else {
             4usize
         };
-        let mut raw_slots: Vec<(f64, f64, String)> = Vec::new();
-        let hook_end = drop.min(3.0).max(1.2).min(timeline.duration_sec);
-        raw_slots.push((0.20, hook_end - 0.05, caption_lines[0].clone()));
-        let rest = &caption_lines[1..];
-        if !rest.is_empty() {
-            let span = (timeline.duration_sec - drop - 0.45).max(1.0);
-            let each = (span / rest.len() as f64).min(2.6);
-            for (i, line) in rest.iter().enumerate() {
-                let st = drop + 0.12 + i as f64 * each;
-                raw_slots.push((st, (st + each - 0.08).min(timeline.duration_sec - 0.15), line.clone()));
-            }
-        }
-        let mut cues: Vec<(f64, f64, String)> = Vec::new();
-        for (st, en, text) in raw_slots {
-            if en <= st + 0.06 {
-                continue;
-            }
-            if captions_mode == "kinetic" || (captions_mode == "auto" && matches!(style.id, "story" | "meme" | "velocity" | "anime" | "hype")) {
-                for ch in subtitles::chunk_caption_phrases(&text, st, en, max_words_per_pop) {
-                    cues.push((ch.start_sec, ch.end_sec, ch.text));
+        let mut synced_cues: Vec<(f64, f64, String)> = Vec::new();
+        if explicit_captions.is_empty() && !sub_lines.is_empty() && dialogue_hook {
+            if let Some(v1) = timeline.video_tracks.first() {
+                // Merge contiguous spoken V1 cuts before mapping SRT so split dialogue scenes chunk once cleanly
+                let mut merged_runs: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+                for clip in &v1.clips {
+                    let is_dlg_clip = clip
+                        .label
+                        .as_deref()
+                        .map(|l| l.contains("dialogue"))
+                        .unwrap_or(false)
+                        || timeline.audio_tracks.iter().any(|t| {
+                            t.name.contains("Dialogue")
+                                && t.clips.iter().any(|a| {
+                                    clip.start_sec >= a.start_sec - 0.05
+                                        && clip.end_sec <= a.end_sec + 0.05
+                                })
+                        });
+                    if !is_dlg_clip || clip.asset_id != "asset-src-0" {
+                        continue;
+                    }
+                    if let Some(last) = merged_runs.last_mut() {
+                        if (last.1 - clip.start_sec).abs() < 0.05
+                            && (last.3 - clip.source_in_sec).abs() < 0.08
+                            && (last.4 - clip.speed).abs() < 0.05
+                        {
+                            last.1 = clip.end_sec;
+                            last.3 = clip.source_out_sec;
+                            continue;
+                        }
+                    }
+                    merged_runs.push((
+                        clip.start_sec,
+                        clip.end_sec,
+                        clip.source_in_sec,
+                        clip.source_out_sec,
+                        clip.speed,
+                    ));
                 }
-            } else {
-                cues.push((st, en, text));
+                for (tl_start, _, src_in, src_out, spd) in merged_runs {
+                    for line in subtitles::map_clip_subtitles(
+                        src_in,
+                        src_out,
+                        tl_start,
+                        spd,
+                        &sub_lines,
+                        max_words_per_pop,
+                    ) {
+                        synced_cues.push((line.start_sec, line.end_sec, line.text));
+                    }
+                }
             }
         }
-        timeline.captions = cues
+        if synced_cues.is_empty() {
+            let mut fallback_lines = explicit_captions;
+            if fallback_lines.is_empty() && sub_lines.is_empty() {
+                if let Some(c) = &curated {
+                    fallback_lines = c.hook_captions.clone();
+                }
+            }
+            if fallback_lines.is_empty() && !hook_quotes.is_empty() && !matches!(style.id, "horror") {
+                fallback_lines = hook_quotes.iter().take(2).map(|q| q.text.clone()).collect();
+            }
+            if captions_mode == "hook_only" && fallback_lines.len() > 1 {
+                fallback_lines.truncate(1);
+            }
+            if !fallback_lines.is_empty() {
+                let drop = timeline.metadata["fx"]["drop_sec"].as_f64().unwrap_or(timeline.duration_sec * 0.3);
+                let hook_end = drop.min(3.2).max(1.2).min(timeline.duration_sec);
+                let mut raw_slots: Vec<(f64, f64, String)> = vec![(0.20, hook_end - 0.05, fallback_lines[0].clone())];
+                let rest = &fallback_lines[1..];
+                if !rest.is_empty() {
+                    let span = (timeline.duration_sec - drop - 0.45).max(1.0);
+                    let each = (span / rest.len() as f64).min(2.6);
+                    for (i, line) in rest.iter().enumerate() {
+                        let st = drop + 0.12 + i as f64 * each;
+                        raw_slots.push((st, (st + each - 0.08).min(timeline.duration_sec - 0.15), line.clone()));
+                    }
+                }
+                for (st, en, text) in raw_slots {
+                    if en <= st + 0.06 {
+                        continue;
+                    }
+                    for ch in subtitles::chunk_caption_phrases(&text, st, en, max_words_per_pop) {
+                        synced_cues.push((ch.start_sec, ch.end_sec, ch.text));
+                    }
+                }
+            }
+        }
+        timeline.captions = synced_cues
             .into_iter()
-            .filter(|(s, e, _)| e > s)
+            .filter(|(s, e, _)| *e > *s + 0.05)
             .enumerate()
             .map(|(i, (s, e, t))| CaptionCue {
                 index: i + 1,

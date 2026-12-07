@@ -501,6 +501,248 @@ pub fn align_subtitles_to_candidates(
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DialogueBeat {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub duration_sec: f64,
+    pub text: String,
+    pub score: f64,
+    pub is_exchange: bool,
+}
+
+fn clean_spoken_display(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut in_bracket = false;
+    for ch in raw.chars() {
+        if ch == '[' {
+            in_bracket = true;
+            continue;
+        }
+        if ch == ']' {
+            in_bracket = false;
+            continue;
+        }
+        if !in_bracket {
+            cleaned.push(ch);
+        }
+    }
+    let parts: Vec<String> = cleaned
+        .lines()
+        .map(|l| l.trim().trim_start_matches('-').trim())
+        .filter(|l| !l.is_empty())
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty() && !is_stage_direction(l))
+        .collect();
+    parts.join(" ")
+}
+
+fn is_stitch_boundary(t: f64) -> bool {
+    t >= 11.9 && (t - t.round()).abs() < 0.005 && (t.round() as i64) % 12 == 0
+}
+
+fn score_dialogue_text(text: &str, dur_sec: f64, is_exchange: bool) -> f64 {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let wc = words.len();
+    if wc < 2 || wc > 24 || dur_sec < 0.85 {
+        return -10.0;
+    }
+    // Avoid ALL CAPS title cards / credits / episode chyrons
+    let alpha_chars: Vec<char> = text.chars().filter(|c| c.is_alphabetic()).collect();
+    if alpha_chars.len() >= 8 && alpha_chars.iter().all(|c| c.is_uppercase()) {
+        return -5.0;
+    }
+    let mut score = match wc {
+        4..=14 => 3.5,
+        3 | 15..=18 => 2.4,
+        2 => 0.8,
+        _ => 1.0,
+    };
+    if is_exchange {
+        score += 1.8;
+    }
+    if text.contains('?') {
+        score += 1.25;
+    }
+    if text.contains('!') {
+        score += 1.1;
+    }
+    if (1.8..=4.8).contains(&dur_sec) {
+        score += 1.4;
+    } else if dur_sec > 5.4 {
+        score -= 1.0;
+    }
+    let lower_words: Vec<String> = words
+        .iter()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric() || *c == '\'')
+                .collect::<String>()
+                .to_ascii_lowercase()
+        })
+        .collect();
+    let power_hits = lower_words
+        .iter()
+        .filter(|w| HOOK_POWER_WORDS.contains(&w.as_str()))
+        .count();
+    score += (power_hits.min(4) as f64) * 1.15;
+    let filler_hits = lower_words
+        .iter()
+        .filter(|w| FILLER_WORDS.contains(&w.as_str()))
+        .count();
+    score -= (filler_hits as f64) * 1.1;
+    let lower_full = text.to_ascii_lowercase();
+    for phrase in FILLER_PHRASES {
+        if lower_full.contains(phrase) {
+            score -= 3.5;
+        }
+    }
+    score
+}
+
+/// Groups clean continuous SRT dialogue lines into cohesive story beats (single dramatic lines
+/// or 2-3 turn back-and-forth character exchanges that never cross highlight stitch cuts),
+/// returning diversity-spaced spoken beats ready for Act 1 hooks and post-drop payoff replies.
+pub fn extract_story_beats(lines: &[TimedLine], asset_dur: f64, max_beats: usize) -> Vec<DialogueBeat> {
+    if lines.is_empty() || max_beats == 0 {
+        return Vec::new();
+    }
+    let cleaned: Vec<(f64, f64, String, bool)> = lines
+        .iter()
+        .filter_map(|l| {
+            if is_stage_direction(&l.text) {
+                return None;
+            }
+            let disp = clean_spoken_display(&l.text);
+            if disp.split_whitespace().count() < 2 {
+                return None;
+            }
+            let end_clamped = if asset_dur > 0.5 { l.end_sec.min(asset_dur) } else { l.end_sec };
+            if end_clamped <= l.start_sec + 0.35 {
+                return None;
+            }
+            let multi_turn = l.text.contains("\n-") || l.text.trim_start().starts_with('-');
+            Some((l.start_sec, end_clamped, disp, multi_turn))
+        })
+        .collect();
+
+    if cleaned.is_empty() {
+        return Vec::new();
+    }
+
+    let mut pool: Vec<DialogueBeat> = Vec::new();
+    for i in 0..cleaned.len() {
+        let (st, en0, txt0, ex0) = &cleaned[i];
+        let d0 = en0 - st;
+        if d0 >= 1.1 {
+            let s0 = score_dialogue_text(txt0, d0, *ex0);
+            if s0 > 1.0 {
+                pool.push(DialogueBeat {
+                    start_sec: round3(*st),
+                    end_sec: round3(*en0),
+                    duration_sec: round3(d0),
+                    text: txt0.clone(),
+                    score: s0,
+                    is_exchange: *ex0,
+                });
+            }
+        }
+        // Merge up to 3 continuous conversational lines inside the same scene (gap <= 1.05s)
+        let mut combined_txt = txt0.clone();
+        let mut cur_end = *en0;
+        let mut has_ex = *ex0;
+        for j in (i + 1)..(i + 4).min(cleaned.len()) {
+            let (st_n, en_n, txt_n, ex_n) = &cleaned[j];
+            if *st_n - cur_end > 1.05 || is_stitch_boundary(cur_end) || is_stitch_boundary(*st_n) {
+                break;
+            }
+            if *en_n - st > 5.4 {
+                break;
+            }
+            combined_txt.push(' ');
+            combined_txt.push_str(txt_n);
+            if *ex_n || cleaned[j - 1].2.ends_with('?') {
+                has_ex = true;
+            }
+            cur_end = *en_n;
+            let span = cur_end - st;
+            if span >= 1.7 {
+                let sc = score_dialogue_text(&combined_txt, span, has_ex) + 0.55;
+                if sc > 1.5 {
+                    pool.push(DialogueBeat {
+                        start_sec: round3(*st),
+                        end_sec: round3(cur_end),
+                        duration_sec: round3(span),
+                        text: combined_txt.clone(),
+                        score: sc,
+                        is_exchange: has_ex,
+                    });
+                }
+            }
+        }
+    }
+
+    pool.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.start_sec.total_cmp(&b.start_sec))
+    });
+
+    let mut picked: Vec<DialogueBeat> = Vec::with_capacity(max_beats);
+    for cand in pool {
+        let overlaps = picked.iter().any(|p| {
+            !(cand.end_sec <= p.start_sec - 2.0 || cand.start_sec >= p.end_sec + 2.0)
+        });
+        if !overlaps {
+            picked.push(cand);
+            if picked.len() >= max_beats {
+                break;
+            }
+        }
+    }
+    picked
+}
+
+/// Maps exact spoken SRT lines inside a clip's `[source_in, source_out]` into timeline-synced
+/// caption phrases (`tl_start + (t - source_in) / speed`) so captions match the actor's words.
+pub fn map_clip_subtitles(
+    source_in: f64,
+    source_out: f64,
+    tl_start: f64,
+    speed: f64,
+    lines: &[TimedLine],
+    max_words: usize,
+) -> Vec<TimedLine> {
+    if lines.is_empty() || source_out <= source_in + 0.1 || speed <= 0.05 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for line in lines {
+        if line.end_sec < source_in + 0.06 || line.start_sec > source_out - 0.06 {
+            continue;
+        }
+        if is_stage_direction(&line.text) {
+            continue;
+        }
+        let disp = clean_spoken_display(&line.text);
+        if disp.is_empty() {
+            continue;
+        }
+        let ov_in = line.start_sec.max(source_in);
+        let ov_out = line.end_sec.min(source_out);
+        if ov_out - ov_in < 0.25 {
+            continue;
+        }
+        let tl_in = tl_start + (ov_in - source_in) / speed;
+        let tl_out = tl_start + (ov_out - source_in) / speed;
+        if tl_out - tl_in < 0.22 {
+            continue;
+        }
+        out.extend(chunk_caption_phrases(&disp, tl_in, tl_out, max_words));
+    }
+    out
+}
+
 /// Extracts up to 16 mid-frame JPEGs for the top `HeroCandidate` windows and tiles them via
 /// `ffmpeg` (`tile=4x4`, `drawtext` `#00..#15` + timestamp) into a single crisp ~1280×720
 /// `contact_sheet.jpg` so a vision-capable Director AI (or the UI) can skim 16 hero shots in 1 image.
@@ -1317,5 +1559,23 @@ in blackest night
         assert_eq!(chunks[1].text, "JUST DO ME");
         assert_eq!(chunks[2].text, "THE FAVOR PLEASE");
         assert!(chunks[0].end_sec <= chunks[1].start_sec + 1e-6);
+    }
+
+    #[test]
+    fn extracts_story_beats_and_maps_clip_subtitles() {
+        let lines = vec![
+            TimedLine { start_sec: 19.1, end_sec: 20.4, text: "Am I dead?".into() },
+            TimedLine { start_sec: 21.0, end_sec: 22.6, text: "- What?\n- You're wearing my ring.".into() },
+            TimedLine { start_sec: 23.2, end_sec: 24.0, text: "Is that supposed to be funny?".into() },
+            TimedLine { start_sec: 98.8, end_sec: 101.8, text: "Walking into unknown territory".into() },
+            TimedLine { start_sec: 101.9, end_sec: 104.1, text: "that's either trust or arrogance.".into() },
+            TimedLine { start_sec: 104.2, end_sec: 105.7, text: "Well, he's trust. I'm arrogance.".into() },
+        ];
+        let beats = extract_story_beats(&lines, 180.0, 6);
+        assert!(beats.len() >= 2, "expected at least 2 story beats, got {}", beats.len());
+        let mapped = map_clip_subtitles(19.0, 23.0, 0.0, 1.0, &lines, 4);
+        assert!(mapped.iter().any(|m| m.text.contains("dead?")));
+        assert!(mapped.iter().any(|m| m.text.contains("ring.")));
+        assert!(mapped.iter().all(|m| m.start_sec >= 0.0 && m.end_sec <= 4.1));
     }
 }

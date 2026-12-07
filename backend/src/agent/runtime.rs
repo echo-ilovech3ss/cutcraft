@@ -1574,7 +1574,7 @@ pub async fn run_director_turn(
          - Otherwise (user answered questions, gave clear style+direction, or asked for a revision), return ONLY JSON with action='build' and the exact resolved blueprint.\n\
          JSON schemas:\n\
          ASK: {{\"action\":\"ask\",\"reply\":\"1-2 crisp sentences\",\"questions\":[{{\"id\":\"style\",\"header\":\"Edit Style\",\"question\":\"...\",\"multi_select\":false,\"options\":[{{\"label\":\"...\",\"value\":\"velocity\",\"description\":\"...\",\"recommended\":true}}]}}]}}\n\
-         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"Optional 2-5 word animated header\",\"bottom_tag\":\"Optional subtle premise tag\",\"hook_captions\":[\"2-3 word pop\",\"next fast phrase\"],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"1-2 sentences on cut rhythm, PiP/card pops and grade\",\"sequence_name\":\"Short_Safe_Name\"}}",
+         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"1-2 sentences on story dialogue flow, cut rhythm and grade\",\"sequence_name\":\"Short_Safe_Name\"}}",
         clips_summary.join("; "),
         quotes_summary,
         if has_music_input { "yes" } else { "no" },

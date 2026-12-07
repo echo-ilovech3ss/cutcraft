@@ -431,21 +431,24 @@ def load_font(kind: str, size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pill: bool = False) -> Optional[np.ndarray]:
+def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pill: bool = False, spoken_mode: bool = False) -> Optional[np.ndarray]:
     text = " ".join((text or "").split())
     if not text:
         return None
     kind = look.caption
-    upper = kind in ("impact", "bold") or (kind == "white_red" and is_hook) or glow_pill
+    upper = False if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook) or glow_pill)
     disp = text.upper() if upper else text
-    base_scale = (
-        0.088 if kind == "impact"
-        else (0.064 if kind == "white_red" and is_hook
-              else (0.072 if glow_pill
-                    else (0.056 if kind == "bold" and look.caption_pos == "top_bar" else 0.062)))
-    )
+    if spoken_mode:
+        base_scale = 0.056
+    else:
+        base_scale = (
+            0.082 if kind == "impact"
+            else (0.058 if kind == "white_red" and is_hook
+                  else (0.064 if glow_pill
+                        else (0.052 if kind == "bold" and look.caption_pos == "top_bar" else 0.054)))
+        )
     size = int(w * base_scale)
-    font = load_font(kind, size)
+    font = load_font("clean" if spoken_mode else kind, size)
     max_w = int(w * 0.84)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
     words = disp.split()
@@ -469,22 +472,26 @@ def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pi
     shadow = Image.new("RGBA", (w, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     sd = ImageDraw.Draw(shadow)
-    stroke = max(2, size // 10) if (kind in ("impact", "bold") or glow_pill) else max(1, size // 22)
-    accent = tuple(look.accent_rgb) + (255,)
+    stroke = max(3, size // 15) if spoken_mode else (max(2, size // 11) if (kind in ("impact", "bold") or glow_pill) else max(1, size // 22))
+    # Keep accents bright & high-contrast over dark shadows in spoken dialogue mode
+    r_a, g_a, b_a = look.accent_rgb
+    hi_accent = (255, 224, 102, 255) if (spoken_mode and (0.299 * r_a + 0.587 * g_a + 0.114 * b_a) < 155) else (r_a, g_a, b_a, 255)
+    accent = hi_accent
     for i, line in enumerate(lines):
         lw = d.textlength(line, font=font)
         x = (w - lw) / 2.0
         y = pad + i * line_h
         # Clean CapCut outline + soft shadow (zero background box/pill borders)
-        sd.text((x, y + size * 0.06), line, font=font, fill=(0, 0, 0, 235))
+        sd.text((x, y + size * 0.06), line, font=font, fill=(0, 0, 0, 240))
         cx = x
         split_words = line.split(" ")
         for j, wd in enumerate(split_words):
             piece = wd + (" " if j < len(split_words) - 1 else "")
             highlight = (
-                (wd == longest and len(longest) > 3)
+                (not spoken_mode and wd == longest and len(longest) > 3)
+                or (spoken_mode and i == len(lines) - 1 and j == len(split_words) - 1 and len(wd) >= 4)
                 or (kind == "white_red" and i == len(lines) - 1 and j == len(split_words) - 1)
-                or (glow_pill and len(split_words) <= 2 and j == len(split_words) - 1)
+                or (glow_pill and not spoken_mode and len(split_words) <= 2 and j == len(split_words) - 1)
             )
             fill = accent if highlight else (255, 255, 255, 255)
             d.text((cx, y), piece, font=font, fill=fill, stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
@@ -511,17 +518,17 @@ class WordPopCue:
     cy: int
 
 
-def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, look: Look, is_hook: bool = False) -> Optional[WordPopCue]:
-    """Pre-renders a dark blurred pill + individual word BGRA sprites for word-by-word elastic pop."""
+def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, look: Look, is_hook: bool = False, spoken_mode: bool = False) -> Optional[WordPopCue]:
+    """Pre-renders transparent word BGRA sprites for word-by-word elastic pop."""
     text = " ".join((text or "").split())
     if not text:
         return None
     kind = look.caption
-    upper = kind in ("impact", "bold") or (kind == "white_red" and is_hook)
+    upper = False if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook))
     disp = text.upper() if upper else text
-    base_scale = 0.052 if kind in ("bold", "clean") else (0.056 if kind == "white_red" else 0.054)
+    base_scale = 0.056 if spoken_mode else (0.050 if kind in ("bold", "clean") else (0.052 if kind == "white_red" else 0.050))
     size = int(w * base_scale)
-    font = load_font(kind, size)
+    font = load_font("clean" if spoken_mode else kind, size)
     max_w = int(w * 0.82)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
     words = disp.split()
@@ -550,8 +557,9 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
     # Pure transparent backing so CapCut word-pop captions float cleanly without box borders
     pill_bgra = np.zeros((pill_h + 12, w, 4), dtype=np.uint8)
 
-    stroke = max(2, size // 13)
-    accent = tuple(look.accent_rgb) + (255,)
+    stroke = max(3, size // 15) if spoken_mode else max(2, size // 13)
+    r_a, g_a, b_a = look.accent_rgb
+    accent = (255, 224, 102, 255) if (spoken_mode and (0.299 * r_a + 0.587 * g_a + 0.114 * b_a) < 155) else (r_a, g_a, b_a, 255)
     sprites: List[WordSprite] = []
     n_total = len(flat_words)
     wi = 0
@@ -567,7 +575,7 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
             w_sh = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
             wd_draw = ImageDraw.Draw(w_img)
             ws_draw = ImageDraw.Draw(w_sh)
-            highlight = (wd == longest and len(longest) > 3) or (kind == "white_red" and li == len(lines) - 1 and j == len(ln) - 1)
+            highlight = (not spoken_mode and wd == longest and len(longest) > 3) or (spoken_mode and li == len(lines) - 1 and j == len(ln) - 1 and len(wd) >= 4) or (kind == "white_red" and li == len(lines) - 1 and j == len(ln) - 1)
             fill = accent if highlight else (255, 255, 255, 255)
             ws_draw.text((stroke * 2 + 4, stroke + 3), wd, font=font, fill=(0, 0, 0, 210))
             wd_draw.text((stroke * 2 + 4, stroke), wd, font=font, fill=fill, stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
@@ -1451,6 +1459,10 @@ def render(spec_path: str, out_path: str) -> None:
         m = m.filter(ImageFilter.GaussianBlur(radius=1.5))
         dark_box_mask = np.repeat(np.array(m, dtype=np.uint8)[:, :, None], 3, axis=2)
 
+    spoken_mode = any(
+        any(ch.islower() for ch in str(cap.get("text") or ""))
+        for cap in (tl.get("captions") or [])
+    )
     word_cues: List[WordPopCue] = []
     center_cues: List[Tuple[float, float, np.ndarray, bool, float]] = []
     for idx_cap, cap in enumerate(tl.get("captions") or []):
@@ -1458,7 +1470,9 @@ def render(spec_path: str, out_path: str) -> None:
         if c_en - c_st < 0.08:
             continue
         txt = str(cap.get("text") or "")
-        if look.caption_pos == "dark_box":
+        if spoken_mode:
+            cy = int(H * 0.79)
+        elif look.caption_pos == "dark_box":
             cy = int(H * 0.145) if idx_cap == 0 else int(H * 0.80)
         elif look.caption_pos == "top_bar":
             cy = int(H * 0.115)
@@ -1466,14 +1480,14 @@ def render(spec_path: str, out_path: str) -> None:
             cy = int(H * 0.67)
         else:
             cy = int(H * 0.76)
-        use_word_pop = look.caption_anim == "word_pop" and len(txt.split()) >= 2 and (c_en - c_st) >= 0.45
+        use_word_pop = (look.caption_anim == "word_pop" or spoken_mode) and len(txt.split()) >= 2 and (c_en - c_st) >= 0.40
         if use_word_pop:
-            wc = build_word_pop_cue(txt, c_st, c_en, W, cy, look, is_hook=(idx_cap == 0))
+            wc = build_word_pop_cue(txt, c_st, c_en, W, cy, look, is_hook=(idx_cap == 0), spoken_mode=spoken_mode)
             if wc is not None:
                 word_cues.append(wc)
                 continue
-        use_glow = look.caption_anim == "center_pop"
-        lay = render_caption(txt, W, look, is_hook=(idx_cap == 0), glow_pill=use_glow)
+        use_glow = (look.caption_anim == "center_pop") and not spoken_mode
+        lay = render_caption(txt, W, look, is_hook=(idx_cap == 0), glow_pill=use_glow, spoken_mode=spoken_mode)
         if lay is not None:
             tilt = (-1.6 if idx_cap % 2 == 0 else 1.6) if use_glow else 0.0
             center_cues.append((c_st, c_en, lay, idx_cap == 0, tilt))
@@ -2087,7 +2101,9 @@ def render(spec_path: str, out_path: str) -> None:
                         lh2, lw2 = l2.shape[:2]
                         M = cv2.getRotationMatrix2D((lw2 * 0.5, lh2 * 0.5), ang, 1.0)
                         l2 = cv2.warpAffine(l2, M, (lw2, lh2), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
-                    if look.caption_pos == "dark_box":
+                    if spoken_mode:
+                        cy = int(H * 0.79)
+                    elif look.caption_pos == "dark_box":
                         cy = int(H * 0.145) if (is_hook and top_title_lay is None) else int(H * 0.80)
                     elif look.caption_pos == "top_bar":
                         cy = int(H * 0.115) if top_title_lay is None else int(H * 0.78)
