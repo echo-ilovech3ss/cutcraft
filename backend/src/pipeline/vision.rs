@@ -98,6 +98,23 @@ pub async fn analyze_video_shots(
                 }
             }
         }
+
+        // Also build a 4x4 multi-frame motion/transition burst sheet (`motion_sheet.jpg`)
+        // across key cut boundaries so vision models can see intra-frame animations & transitions.
+        let cut_anchors: Vec<f64> = shots
+            .iter()
+            .skip(1)
+            .take(4)
+            .map(|s| s.start_sec)
+            .collect();
+        let motion_sheet_path = dir.join("motion_sheet.jpg");
+        let _ = crate::pipeline::subtitles::generate_video_burst_sheet(
+            video_path,
+            probe.duration_sec,
+            &cut_anchors,
+            &motion_sheet_path,
+        )
+        .await;
     }
 
     Ok(shots)

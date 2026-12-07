@@ -49,5 +49,73 @@ For dev mode with Vite HMR:
 .\scripts\start.ps1 -Dev
 ```
 
+---
+
+## Seamless Edits (any footage × any style)
+
+Pick a style in the studio (or use a slash command) and CutCraft builds a finished, beat-synced 9:16 60fps short:
+
+| Style | Slash | Feel |
+|---|---|---|
+| Velocity | `/velocity` | slow-mo ramps on the hit, whip blur, drop flash & shake |
+| Smooth transitions | `/smooth` | travel-reel zoom / spin / slide transitions on the beat |
+| Cinematic | `/cinematic` | slow build, light-leak dissolves, then hard hits |
+| Hype / Sports | `/hype` | every-beat punches, RGB-split glitches, strobes |
+| Aesthetic | `/aesthetic` | glow dissolves, halation, film grain, drifting shots |
+| AMV | `/amv` | impact frames, flash cuts, chroma hits |
+| Horror | (via `/edit` + style) | crushed blacks, dips, glitches, stings |
+| Meme / Brainrot | `/meme-edit` | zoom punches, shake, giant captions |
+| Story / POV | `/story-edit` | caption-led, phrase-length cuts, push-ins |
+
+**Why it feels seamless** (`backend/scripts/seamless_engine.py` + `backend/src/pipeline/edit_planner.rs`):
+- **Drop-anchored beat grid** — the song's real drop is found from its sub-bass/loudness envelope, the song window is chosen so the drop lands at the style's sweet spot, and cuts are counted outward *from the drop*, so the biggest hit always lands on a cut. Shot lengths adapt to tempo (1/2/4/8 beats).
+- **Velocity-matched transitions** — the outgoing shot accelerates into the cut, the incoming one decelerates out of it; the seam happens at peak speed under true supersampled motion blur.
+- **Auto-reframe** — burned-in letterbox bars are detected and removed, then 16:9 is cropped to 9:16 around faces (Haar) or saliency.
+- **One look** — every clip is exposure-matched before the style grade, so mixed sources read as one piece.
+- **60fps optical flow** — 24/30fps footage and slow-mo are interpolated with DIS optical flow.
+- **Sound design** — riser into the drop, sub hit on it, whooshes aligned by their *peak* to the cut.
+- Preview renders at 720p60; **Render 1080p** re-renders the same plan at full quality. Premiere XML / AE / OTIO / SRT exports carry the same cuts, transitions, drop/beat markers and SFX track.
+
+Options (`ChatRunRequest.options`): `style`, `music_url`, `duration_sec`, `captions` (`"hook | line 2"`), `quality` (`preview`/`final`).
+
+## MovieBox as an edit source (built in)
+
+Click **MovieBox** in the Inbox (or **Browse MovieBox** on the start screen) to search the MovieBox catalogue without leaving CutCraft:
+
+1. Search or browse the shelves (Trending, Hollywood, Anime, K-Drama…), then open a title.
+2. Pick the audio (Original / dubs) and, for series, the season and episode.
+3. Choose how much to grab:
+   - **Highlights** (default) samples 6–24 twelve-second moments across the whole title, skipping intros and credits, and stitches them into one source. A 2-hour movie becomes a few minutes of footage the miner can cut from, instead of a multi-GB download.
+   - **Clip** grabs one exact range (start time + length).
+   - **Full** grabs the whole file.
+4. Pick a quality (Auto = best MP4 at or below 1080p) and a subtitle language. Subtitles are re-timed to the grabbed footage and feed hook captions.
+5. Click **Add to edit**. The grab shows progress in the Inbox and auto-attaches to your next edit when it's ready.
+
+The signed MovieBox mobile-API client lives in `backend/src/moviebox/`, vendored from [MovieBox-TUI](https://github.com/mesamirh/MovieBox-TUI) (MIT OR Apache-2.0). To find playable files it tries, in order: subject detectors, `play-info/v2` (signed DASH), the legacy resource list, and `resource/v2`, falling back to `resource-position` to recover entries the API hides behind its "update the app" placeholder clip. Highlight and clip grabs are re-encoded to H.264 so cuts land on clean frames; stream-copying open-GOP HEVC leaves broken frames at every join.
+
+API:
+
+| Endpoint | |
+|---|---|
+| `GET /api/moviebox/home` | shelves of titles |
+| `GET /api/moviebox/search?q=` | movies + series |
+| `GET /api/moviebox/title/{id}` | description, seasons/episodes, dubs |
+| `GET /api/moviebox/streams?id=&season=&episode=` | playable files + subtitles |
+| `POST /api/moviebox/use` | `{id, season, episode, title, mode: "highlights"\|"range"\|"full", clips?, start_sec?, duration_sec?, stream_url?, subtitle_lang?}`, queues the grab into the Inbox |
+
+If MovieBox starts answering 403 on every host, it is rate-limiting your IP. Wait a few minutes.
+
+### Generic ingest
+
+Anything else can feed the Inbox through `POST /api/ingest/stream`:
+
+```json
+{ "url": "https://…/master.m3u8", "headers": [["Referer", "…"]], "subtitle_url": "…",
+  "title": "Show", "season": 1, "episode": 3, "start_sec": 600, "duration_sec": 120,
+  "segments": [[600, 12], [1500, 12]], "reencode": true }
+```
+
+It downloads with the stream's headers (ffmpeg stream-copy → transcode → yt-dlp fallbacks), saves subtitles as a sidecar, makes a thumbnail, and auto-attaches the clip to your next edit. Other endpoints: `GET /api/library`, `DELETE /api/library/{id}`, `GET /api/styles`, `POST /api/jobs/{id}/render-final`.
+
 ### Adobe Premiere Pro 2025/2026 Live Import
 Load [`premiere-uxp-plugin/`](premiere-uxp-plugin/README.md) in **Adobe UXP Developer Tool** — the panel auto-connects to `ws://127.0.0.1:8420/ws/premiere` for 1-click **Send to Premiere Pro**. Or simply drag-and-drop any downloaded `.xml` + `.srt` directly into Premiere Pro (`File → Import`).

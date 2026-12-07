@@ -75,6 +75,10 @@ pub struct CuratedEditPlan {
     pub target_duration_sec: Option<f64>,
     #[serde(default)]
     pub hook_captions: Vec<String>,
+    #[serde(default)]
+    pub top_title: Option<String>,
+    #[serde(default)]
+    pub bottom_tag: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1108,16 +1112,22 @@ pub async fn direct_timeline(
         })
         .collect();
 
-    let keyframes: Vec<String> = analysis
-        .shots
-        .iter()
-        .filter_map(|s| s.keyframe_path.clone())
-        .take(6)
-        .collect();
+    let mut keyframes: Vec<String> = Vec::new();
+    if let Some(first_kf) = analysis.shots.iter().find_map(|s| s.keyframe_path.as_deref()) {
+        if let Some(parent) = Path::new(first_kf).parent() {
+            let motion_sheet = parent.join("motion_sheet.jpg");
+            if motion_sheet.exists() {
+                keyframes.push(motion_sheet.to_string_lossy().to_string());
+            }
+        }
+    }
+    for kf in analysis.shots.iter().filter_map(|s| s.keyframe_path.clone()).take(5) {
+        keyframes.push(kf);
+    }
 
     let system_prompt = "You are a senior Premiere Pro short-form film editor and creative director.\n\
-        You are given frame-accurate Rust telemetry (shots, BPM, beats, captions) and sample shot keyframes.\n\
-        Design an intentional, high-retention edit by returning ONLY valid JSON matching:\n\
+        You are given frame-accurate Rust telemetry (shots, BPM, beats, captions), sample shot keyframes, and when present a 4x4 multi-frame motion filmstrip (`motion_sheet.jpg`, showing 4 consecutive frames spaced 100ms apart per cut so you can see animations and camera motion).\n\
+        Design an intentional, fast-changing animated edit by returning ONLY valid JSON matching:\n\
         {\n\
           \"sequence_name\": \"Descriptive_Sequence_Name\",\n\
           \"director_notes\": \"1-2 sentences describing pacing and visual direction\",\n\
@@ -1182,14 +1192,16 @@ pub async fn direct_timeline(
 
 /// Ultra-token-efficient human-style edit curator:
 /// Receives ONLY the compact ~300-token Rust ClipSheet + audio BPM/beat-drop map
-/// and picks exact hero shot indices, order, pacing, and hook captions for
-/// movie edits (e.g. Lanterns), horror edits, dark psychology, and AI POV Shorts.
+/// (plus optional multi-frame `contact_sheet.jpg` / `motion_sheet.jpg` for vision models)
+/// and picks exact hero shot indices, order, pacing, and animated hook captions.
+#[allow(clippy::too_many_arguments)]
 pub async fn curate_clip_sheet(
     req: &ChatRunRequest,
     shot_sheet_text: &str,
     style_preset: &str,
     bpm: f64,
     duration_hint: f64,
+    sheet_images: &[String],
     config: &AppConfig,
     job_id: &str,
     usage_tracker: Option<&UsageTracker>,
@@ -1202,11 +1214,17 @@ pub async fn curate_clip_sheet(
     }
 
     let api_key = config.resolve_api_key(&preset);
+    let has_motion_images = !sheet_images.is_empty() && preset.supports_vision;
+    let vision_note = if has_motion_images {
+        " Attached contact/motion sheets show 16 hero shots plus 4x4 consecutive-frame motion bursts so you can read the animation & energy within each shot."
+    } else {
+        ""
+    };
     let system_prompt = format!(
-        "You are an elite viral short-form video editor specializing in `{style_preset}` edits for Premiere Pro + After Effects.\n\
-         You are given a compact Rust-mined Hero Shot Sheet (zero wasted tokens). Pick the best 6–14 shot indices in narrative/hype order: slow moody buildup -> hard beat drop peak action/flash -> punchy outro.\n\
+        "You are an elite viral short-form video editor specializing in fast-changing, animated `{style_preset}` edits for Premiere Pro + After Effects.{vision_note}\n\
+         You are given a compact Rust-mined Hero Shot Sheet. Pick the best 8–16 shot indices in high-retention animated order: punchy opener -> rapid beat/drop escalation -> snappy outro.\n\
          Respond ONLY with valid JSON:\n\
-         {{\"sequence_name\":\"Safe_Name\",\"selected_indices\":[0,2,5,1,4],\"target_duration_sec\":22.0,\"director_notes\":\"1-2 crisp sentences on cut rhythm, speed-ramp peaks, and color/filter mood\",\"hook_captions\":[\"2-4 word viral hook line\",\"second punchy line\"]}}"
+         {{\"sequence_name\":\"Safe_Name\",\"selected_indices\":[0,2,5,1,4],\"target_duration_sec\":18.0,\"director_notes\":\"1-2 crisp sentences on cut rhythm, PiP/zoom bursts, and grade\",\"top_title\":\"Optional 2-5 word animated header\",\"bottom_tag\":\"Optional subtle premise tag\",\"hook_captions\":[\"2-3 word punch\",\"next fast phrase\",\"final punch\"]}}"
     );
 
     let user_prompt = format!(
@@ -1219,8 +1237,8 @@ pub async fn curate_clip_sheet(
         api_key,
         &system_prompt,
         &user_prompt,
-        &[],
-        700,
+        sheet_images,
+        750,
         45,
         "director",
         Some(job_id.to_string()),
@@ -1271,6 +1289,12 @@ fn resolve_explicit_skill<'a>(
             return Some(s);
         }
     }
+    // A style picked in the UI always means the universal seamless pipeline.
+    if req.options.get("style").and_then(|v| v.as_str()).is_some() {
+        if let Some(s) = skills.iter().find(|s| s.builtin_pipeline.as_deref() == Some("edit")) {
+            return Some(s);
+        }
+    }
     let lower = req.message.to_lowercase();
     for s in skills {
         if lower.contains(&s.slash_command.to_lowercase()) {
@@ -1285,15 +1309,31 @@ fn heuristic_pick_skill<'a>(
     skills: &'a [SkillManifest],
 ) -> &'a SkillManifest {
     let lower = req.message.to_lowercase();
-    let target = if lower.contains("horror") || lower.contains("scary") || lower.contains("creepy") {
+    let has_files = !req.local_files.is_empty();
+    let style_skill = |style: &str| -> &'static str {
+        match style {
+            "velocity" => "velocity",
+            "smooth" => "smooth",
+            "cinematic" => "cinematic",
+            "hype" => "hype",
+            "aesthetic" => "aesthetic",
+            "anime" => "amv",
+            "meme" => "meme-edit",
+            "story" => "story-edit",
+            _ => "edit",
+        }
+    };
+    let target = if req.options.contains_key("style") {
+        "edit"
+    } else if lower.contains("horror") || lower.contains("scary") || lower.contains("creepy") {
         "horror-edit"
     } else if lower.contains("dark psych") || lower.contains("stoic") || lower.contains("manipulat") {
         "dark-psychology"
-    } else if lower.contains("lantern") || lower.contains("movie") || lower.contains("cinema") || lower.contains("velocity") {
+    } else if lower.contains("lantern") {
         "movie-edit"
-    } else if lower.contains("pov") || lower.contains("history") || lower.contains("mythology") {
+    } else if lower.contains("history") || lower.contains("mythology") {
         "ai-pov-story"
-    } else if lower.contains("silence") || lower.contains("clean") || lower.contains("dead air") {
+    } else if lower.contains("silence") || lower.contains("dead air") || lower.contains("smart clean") {
         "smart-clean"
     } else if lower.contains("caption") || lower.contains("subtitle") || lower.contains("srt") {
         "auto-captions"
@@ -1301,6 +1341,12 @@ fn heuristic_pick_skill<'a>(
         "match-cut"
     } else if lower.contains("craftee") || lower.contains("roblox") {
         "craftee-flims"
+    } else if let Some(style) = crate::pipeline::edit_planner::infer_style(&lower) {
+        style_skill(style)
+    } else if lower.contains("recreate") || lower.contains("like this reel") || (!has_files && lower.contains("http")) {
+        "reel-recreate"
+    } else if has_files || lower.contains("edit") {
+        "edit"
     } else {
         "reel-recreate"
     };
@@ -1360,3 +1406,528 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
     out
 }
+
+// =========================================================================
+// Conversational Director Thread Turn (T3-Code-style Questions + Blueprint)
+// =========================================================================
+
+#[derive(Debug, Clone)]
+pub enum DirectorTurnOutcome {
+    Ask {
+        reply: String,
+        questions: Vec<crate::threads::DirectorQuestion>,
+    },
+    Build {
+        reply: String,
+        blueprint: crate::threads::EditBlueprint,
+    },
+    RenderFinal {
+        reply: String,
+    },
+    Chat {
+        reply: String,
+    },
+}
+
+pub async fn run_director_turn(
+    thread: &crate::threads::DirectorThread,
+    req: &crate::threads::ThreadMessageRequest,
+    media: &crate::threads::MediaInspection,
+    config: &AppConfig,
+    usage_tracker: Option<&UsageTracker>,
+) -> DirectorTurnOutcome {
+    let lower = req.text.trim().to_lowercase();
+
+    // 1. Direct 1080p export command on an active job
+    if thread.active_job_id.is_some()
+        && (lower.contains("1080") || lower.contains("final render") || lower.contains("export hd"))
+        && !lower.contains("velocity")
+        && !lower.contains("cinematic")
+        && !lower.contains("dark")
+    {
+        return DirectorTurnOutcome::RenderFinal {
+            reply: "Rendering your edit at full **1080×1920 @ 60fps** now.".to_string(),
+        };
+    }
+
+    // 2. Determine if media exists at all
+    let has_media = !media.probes.is_empty() || !thread.media_urls.is_empty() || !req.media_urls.is_empty();
+    if !has_media && req.answers.is_none() {
+        return DirectorTurnOutcome::Ask {
+            reply: "Drop a clip, paste a YouTube/Instagram URL, or grab a scene from **MovieBox** first — then tell me what vibe you're going for.".to_string(),
+            questions: vec![],
+        };
+    }
+
+    let style_inferred = req
+        .style_id
+        .as_deref()
+        .or_else(|| crate::pipeline::edit_planner::infer_style(&req.text))
+        .map(|s| s.to_string())
+        .or_else(|| thread.selected_style.clone());
+
+    let answers_style = req
+        .answers
+        .as_ref()
+        .and_then(|a| a.get("style"))
+        .and_then(|v| v.first())
+        .cloned();
+    let answers_music = req
+        .answers
+        .as_ref()
+        .and_then(|a| a.get("music"))
+        .and_then(|v| v.first())
+        .cloned();
+    let answers_captions = req
+        .answers
+        .as_ref()
+        .and_then(|a| a.get("captions"))
+        .and_then(|v| v.first())
+        .cloned();
+    let answers_anim = req
+        .answers
+        .as_ref()
+        .and_then(|a| a.get("animation"))
+        .and_then(|v| v.first())
+        .cloned();
+    let resolved_anim = answers_anim
+        .clone()
+        .or_else(|| req.animation_level.clone())
+        .or_else(|| thread.animation_level.clone())
+        .unwrap_or_else(|| "hyper".to_string());
+
+    let resolved_style = answers_style
+        .clone()
+        .or(style_inferred.clone())
+        .unwrap_or_else(|| "velocity".to_string());
+
+    let has_answered_before = thread.messages.iter().any(|m| m.answered);
+    let has_music_input = req.music_url.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+        || thread.music_url.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+        || media.has_audio_file
+        || lower.contains("original audio")
+        || lower.contains("phonk")
+        || lower.contains("beat");
+
+    let explicit_style_picked = req.style_id.is_some()
+        || crate::pipeline::edit_planner::infer_style(&req.text).is_some();
+    let is_revision = thread.active_job_id.is_some()
+        && (!req.text.trim().is_empty() || req.answers.is_some());
+
+    let should_consider_questions = !req.auto_build
+        && req.answers.is_none()
+        && !has_answered_before
+        && !is_revision
+        && (!explicit_style_picked || (!has_music_input && req.text.split_whitespace().count() <= 8));
+
+    let preset = config.active_preset(req.model.as_deref());
+    let api_key = config.resolve_api_key(&preset);
+
+    // If deterministic/off or we already have answers/auto_build, build fast without unnecessary wait
+    if preset.provider_kind == ProviderKind::Deterministic
+        || preset.intelligence_mode == IntelligenceMode::Off
+    {
+        return fallback_director_turn(
+            thread,
+            req,
+            media,
+            should_consider_questions,
+            &resolved_style,
+            answers_music.as_deref(),
+            answers_captions.as_deref(),
+            Some(&resolved_anim),
+        );
+    }
+
+    let clips_summary: Vec<String> = media
+        .probes
+        .iter()
+        .map(|p| format!("{} ({}x{}, {:.1}s, audio={})", p.filename, p.width, p.height, p.duration_sec, p.has_audio))
+        .collect();
+    let quotes_summary = if media.subtitle_quotes.is_empty() {
+        "none".to_string()
+    } else {
+        media.subtitle_quotes.join(" | ")
+    };
+    let history: Vec<String> = thread
+        .messages
+        .iter()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|m| format!("{}: {}", m.role, truncate(&m.text, 160)))
+        .collect();
+
+    let system_prompt = format!(
+        "You are CutCraft's interactive AI Video Director (like T3 Code for short-form edits).\n\
+         All 10 styles use full-bleed 9:16 CapCut-style cuts (rebound swing, liquid wave ripple, bloom flash, radial zoom-blur, whip mirror), ghost beat trails, real studio SFX/music, and borderless kinetic captions:\n\
+         Styles: velocity (Phonk Speed-Ramp), cinematic (Cinema Hook full-bleed), dark_psych (Dark Psych/Sigma), anime (AMV B&W impact frames), smooth (Smooth Flow transitions), aesthetic (Sad/Dreamy halation), hype (Hype/Sports punches), horror (Horror Dread), story (Story/POV animated cuts), meme (Meme/Brainrot).\n\
+         Attached clips: [{}]\n\
+         Subtitle hook quotes found: {}\n\
+         Music attached/URL: {}\n\
+         Recent thread: {}\n\
+         Should ask clarifying questions if creative direction is open? {}\n\
+         RULES:\n\
+         - If creative direction is open (and should_ask=true), return ONLY JSON with action='ask' and 1-3 crisp multiple-choice questions tailored to the actual clips/quotes (e.g. style, audio/dialogue vs beat, kinetic captions). Put the best option first with recommended=true.\n\
+         - Otherwise (user answered questions, gave clear style+direction, or asked for a revision), return ONLY JSON with action='build' and the exact resolved blueprint.\n\
+         JSON schemas:\n\
+         ASK: {{\"action\":\"ask\",\"reply\":\"1-2 crisp sentences\",\"questions\":[{{\"id\":\"style\",\"header\":\"Edit Style\",\"question\":\"...\",\"multi_select\":false,\"options\":[{{\"label\":\"...\",\"value\":\"velocity\",\"description\":\"...\",\"recommended\":true}}]}}]}}\n\
+         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"Optional 2-5 word animated header\",\"bottom_tag\":\"Optional subtle premise tag\",\"hook_captions\":[\"2-3 word pop\",\"next fast phrase\"],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"1-2 sentences on cut rhythm, PiP/card pops and grade\",\"sequence_name\":\"Short_Safe_Name\"}}",
+        clips_summary.join("; "),
+        quotes_summary,
+        if has_music_input { "yes" } else { "no" },
+        if history.is_empty() { "start of thread".to_string() } else { history.join(" || ") },
+        should_consider_questions
+    );
+
+    let user_msg = format!(
+        "User message: {}\nSelected style chip: {:?}\nQuestion answers: {:?}\nMusic URL: {:?}\nCustom captions: {:?}\nDuration hint: {:?}",
+        req.text, req.style_id, req.answers, req.music_url, req.captions_text, req.duration_sec
+    );
+
+    match call_llm_tracked(
+        &preset,
+        api_key,
+        &system_prompt,
+        &user_msg,
+        &[],
+        900,
+        28,
+        "director_chat",
+        None,
+        usage_tracker,
+    )
+    .await
+    {
+        Ok(out) => match extract_json_object(&out.text) {
+            Ok(v) => {
+                let action = v["action"].as_str().unwrap_or("build");
+                if action == "ask" && should_consider_questions {
+                    if let Ok(qs) = serde_json::from_value::<Vec<crate::threads::DirectorQuestion>>(
+                        v["questions"].clone(),
+                    ) {
+                        if !qs.is_empty() {
+                            let reply = v["reply"]
+                                .as_str()
+                                .unwrap_or("Let's dial in the direction before I start cutting:")
+                                .to_string();
+                            return DirectorTurnOutcome::Ask { reply, questions: qs };
+                        }
+                    }
+                }
+                let st_id = answers_style
+                    .as_deref()
+                    .or_else(|| v["style_id"].as_str())
+                    .unwrap_or(&resolved_style);
+                let style = crate::pipeline::edit_planner::style_by_id(st_id);
+                let music_mode = answers_music
+                    .as_deref()
+                    .or_else(|| v["music_mode"].as_str())
+                    .unwrap_or_else(|| {
+                        if !media.subtitle_quotes.is_empty() && matches!(style.id, "cinematic" | "dark_psych" | "story") {
+                            "dialogue_drop"
+                        } else {
+                            "beat"
+                        }
+                    });
+                let dlg_hook = v["dialogue_hook"]
+                    .as_bool()
+                    .unwrap_or(music_mode == "dialogue_drop");
+                let cap_mode = answers_captions
+                    .as_deref()
+                    .or_else(|| v["captions_mode"].as_str())
+                    .unwrap_or_else(|| {
+                        if matches!(style.id, "horror") { "none" }
+                        else if matches!(style.id, "dark_psych" | "story" | "meme" | "cinematic" | "anime" | "hype" | "velocity") { "kinetic" }
+                        else { "hook_only" }
+                    });
+                let anim_level = answers_anim
+                    .as_deref()
+                    .or(req.animation_level.as_deref())
+                    .or_else(|| v["animation_level"].as_str())
+                    .unwrap_or(&resolved_anim);
+                let top_title = v["top_title"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                let bottom_tag = v["bottom_tag"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                let mut cap_preview: Vec<String> = req
+                    .captions_text
+                    .as_deref()
+                    .or(thread.captions_text.as_deref())
+                    .map(|s| s.split('|').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+                    .unwrap_or_default();
+                if cap_preview.is_empty() {
+                    if let Some(arr) = v["hook_captions"].as_array() {
+                        cap_preview = arr.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+                    }
+                }
+                if cap_preview.is_empty() && cap_mode != "none" {
+                    cap_preview = media.subtitle_quotes.iter().take(2).cloned().collect();
+                }
+                let dur = req
+                    .duration_sec
+                    .or(thread.duration_sec)
+                    .or_else(|| v["duration_sec"].as_f64())
+                    .unwrap_or(style.target_sec)
+                    .clamp(6.0, 45.0);
+                let bw_drop = v["bw_post_drop"].as_bool().unwrap_or(false);
+                let notes = v["director_notes"].as_str().map(String::from);
+                let seq_name = v["sequence_name"].as_str().map(String::from);
+                let music_url = req
+                    .music_url
+                    .as_deref()
+                    .or(thread.music_url.as_deref())
+                    .filter(|s| !s.trim().is_empty());
+
+                let bp = crate::threads::build_blueprint(
+                    style.id,
+                    music_mode,
+                    music_url,
+                    media.has_audio_file,
+                    dlg_hook,
+                    cap_mode,
+                    cap_preview,
+                    Some(dur),
+                    bw_drop,
+                    notes,
+                    seq_name,
+                    Some(anim_level),
+                    top_title,
+                    bottom_tag,
+                );
+                let reply = v["reply"]
+                    .as_str()
+                    .unwrap_or("Locked the blueprint — building and rendering your edit now.")
+                    .to_string();
+                DirectorTurnOutcome::Build { reply, blueprint: bp }
+            }
+            Err(_) => fallback_director_turn(
+                thread,
+                req,
+                media,
+                should_consider_questions,
+                &resolved_style,
+                answers_music.as_deref(),
+                answers_captions.as_deref(),
+                Some(&resolved_anim),
+            ),
+        },
+        Err(_) => fallback_director_turn(
+            thread,
+            req,
+            media,
+            should_consider_questions,
+            &resolved_style,
+            answers_music.as_deref(),
+            answers_captions.as_deref(),
+            Some(&resolved_anim),
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fallback_director_turn(
+    thread: &crate::threads::DirectorThread,
+    req: &crate::threads::ThreadMessageRequest,
+    media: &crate::threads::MediaInspection,
+    ask: bool,
+    resolved_style: &str,
+    ans_music: Option<&str>,
+    ans_captions: Option<&str>,
+    ans_anim: Option<&str>,
+) -> DirectorTurnOutcome {
+    use crate::threads::{DirectorQuestion, QuestionOption, build_blueprint};
+
+    if ask {
+        let clip_label = media
+            .probes
+            .first()
+            .map(|p| p.filename.as_str())
+            .unwrap_or("your clip");
+        let has_subs = !media.subtitle_quotes.is_empty();
+        let has_audio = media.probes.iter().any(|p| p.has_audio);
+        let mut qs = Vec::new();
+
+        if req.style_id.is_none() && crate::pipeline::edit_planner::infer_style(&req.text).is_none() {
+            qs.push(DirectorQuestion {
+                id: "style".to_string(),
+                header: "Edit Style".to_string(),
+                question: format!("What kind of viral edit should I build from {}?", clip_label),
+                multi_select: false,
+                options: vec![
+                    QuestionOption {
+                        label: "Phonk Velocity".to_string(),
+                        value: "velocity".to_string(),
+                        description: Some("Full 9:16 · slow-mo buildup → white flash drop → speed ramps & whip blur".to_string()),
+                        recommended: !has_subs,
+                    },
+                    QuestionOption {
+                        label: "Cinema Hook (Movie / TV)".to_string(),
+                        value: "cinematic".to_string(),
+                        description: Some("21:9 cinema bars · spoken quote buildup → bass drop + top-bar hook".to_string()),
+                        recommended: has_subs,
+                    },
+                    QuestionOption {
+                        label: "Dark Psych / Sigma".to_string(),
+                        value: "dark_psych".to_string(),
+                        description: Some("#000 canvas · 4:3 dark frame · white+red title & black dips".to_string()),
+                        recommended: false,
+                    },
+                    QuestionOption {
+                        label: "AMV Impact".to_string(),
+                        value: "anime".to_string(),
+                        description: Some("B&W 2-frame impact flashes · fast beat cuts & chroma hits".to_string()),
+                        recommended: false,
+                    },
+                    QuestionOption {
+                        label: "Sad / Aesthetic".to_string(),
+                        value: "aesthetic".to_string(),
+                        description: Some("Dreamy glow · 35mm grain · slow floating cuts".to_string()),
+                        recommended: false,
+                    },
+                ],
+            });
+        }
+
+        if req.music_url.as_deref().unwrap_or("").trim().is_empty() && !media.has_audio_file {
+            let mut m_opts = Vec::new();
+            if has_audio {
+                m_opts.push(QuestionOption {
+                    label: "Dialogue hook + built-in beat drop".to_string(),
+                    value: "dialogue_drop".to_string(),
+                    description: Some("Keeps the clip's opening spoken line, then slams into a beat drop".to_string()),
+                    recommended: has_subs,
+                });
+            }
+            m_opts.push(QuestionOption {
+                label: "Built-in style beat + SFX".to_string(),
+                value: "beat".to_string(),
+                description: Some("Synthesized Phonk / Cinema / Dark beat bed with risers & bass hits".to_string()),
+                recommended: !has_subs,
+            });
+            if has_audio {
+                m_opts.push(QuestionOption {
+                    label: "Original clip audio only".to_string(),
+                    value: "original".to_string(),
+                    description: Some("Uses the clip's own audio without adding a beat".to_string()),
+                    recommended: false,
+                });
+            }
+            qs.push(DirectorQuestion {
+                id: "music".to_string(),
+                header: "Audio & Beat".to_string(),
+                question: "How should I drive the soundtrack and beat drop?".to_string(),
+                multi_select: false,
+                options: m_opts,
+            });
+        }
+
+        if req.captions_text.as_deref().unwrap_or("").trim().is_empty() {
+            let quote_hint = media
+                .subtitle_quotes
+                .first()
+                .map(|q| format!("Uses \"{}\" cleanly above faces", q))
+                .unwrap_or_else(|| "Short hook line at top without covering faces".to_string());
+            qs.push(DirectorQuestion {
+                id: "captions".to_string(),
+                header: "Captions".to_string(),
+                question: "How should on-screen text look?".to_string(),
+                multi_select: false,
+                options: vec![
+                    QuestionOption {
+                        label: "Top hook bar only".to_string(),
+                        value: "hook_only".to_string(),
+                        description: Some(quote_hint),
+                        recommended: true,
+                    },
+                    QuestionOption {
+                        label: "Kinetic beat captions".to_string(),
+                        value: "kinetic".to_string(),
+                        description: Some("Multiple punchy lines timed across the edit".to_string()),
+                        recommended: false,
+                    },
+                    QuestionOption {
+                        label: "No text — clean frame".to_string(),
+                        value: "none".to_string(),
+                        description: Some("Zero captions, pure visuals".to_string()),
+                        recommended: false,
+                    },
+                ],
+            });
+        }
+
+        if !qs.is_empty() {
+            let intro = if let Some(q) = media.subtitle_quotes.first() {
+                format!(
+                    "Loaded **{}** ({:.0}s) with subtitles (e.g. *\"{}\"*). Pick how you want this cut:",
+                    clip_label, media.total_duration_sec, q
+                )
+            } else {
+                format!(
+                    "Loaded **{}** ({:.0}s). Tell me the direction before I cut:",
+                    clip_label, media.total_duration_sec
+                )
+            };
+            return DirectorTurnOutcome::Ask {
+                reply: intro,
+                questions: qs,
+            };
+        }
+    }
+
+    let style = crate::pipeline::edit_planner::style_by_id(resolved_style);
+    let music_mode = ans_music.unwrap_or_else(|| {
+        if !media.subtitle_quotes.is_empty() && matches!(style.id, "cinematic" | "dark_psych" | "story") {
+            "dialogue_drop"
+        } else {
+            "beat"
+        }
+    });
+    let dlg_hook = music_mode == "dialogue_drop";
+    let cap_mode = ans_captions.unwrap_or_else(|| {
+        if matches!(style.id, "horror") { "none" }
+        else if matches!(style.id, "dark_psych" | "story" | "meme" | "cinematic" | "anime" | "hype" | "velocity") { "kinetic" }
+        else { "hook_only" }
+    });
+    let cap_preview: Vec<String> = req
+        .captions_text
+        .as_deref()
+        .or(thread.captions_text.as_deref())
+        .map(|s| s.split('|').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| {
+            if cap_mode == "none" {
+                vec![]
+            } else {
+                media.subtitle_quotes.iter().take(2).cloned().collect()
+            }
+        });
+    let music_url = req
+        .music_url
+        .as_deref()
+        .or(thread.music_url.as_deref())
+        .filter(|s| !s.trim().is_empty());
+    let dur = req.duration_sec.or(thread.duration_sec).unwrap_or(style.target_sec);
+
+    let bp = build_blueprint(
+        style.id,
+        music_mode,
+        music_url,
+        media.has_audio_file,
+        dlg_hook,
+        cap_mode,
+        cap_preview,
+        Some(dur),
+        req.text.to_lowercase().contains("b&w") || req.text.to_lowercase().contains("black and white"),
+        None,
+        None,
+        ans_anim,
+        None,
+        None,
+    );
+    DirectorTurnOutcome::Build {
+        reply: format!("Locked **{}** — mining hero moments and rendering your edit now.", style.label),
+        blueprint: bp,
+    }
+}
+

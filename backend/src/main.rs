@@ -1,9 +1,12 @@
 mod agent;
 mod config;
 mod exporters;
+mod library;
 mod models;
+mod moviebox;
 mod pipeline;
 mod skills;
+mod threads;
 mod usage;
 
 use crate::config::AppConfig;
@@ -14,7 +17,7 @@ use crate::usage::{UsageBudget, UsageSnapshot, UsageTracker};
 use axum::{
     Json, Router,
     extract::{
-        DefaultBodyLimit, Multipart, Path as AxumPath, State,
+        DefaultBodyLimit, Multipart, Path as AxumPath, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderValue, StatusCode, header},
@@ -23,7 +26,7 @@ use axum::{
 };
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -42,6 +45,10 @@ struct AppState {
     job_tx: JobEvents,
     premiere_bridge: PremiereBridge,
     usage: UsageTracker,
+    library: library::Library,
+    threads: threads::ThreadStore,
+    http: reqwest::Client,
+    moviebox: moviebox::MovieBoxClient,
 }
 
 #[tokio::main]
@@ -72,6 +79,13 @@ async fn main() -> anyhow::Result<()> {
         job_tx,
         premiere_bridge: PremiereBridge::new(),
         usage: UsageTracker::load_or_default(&project_root),
+        library: library::Library::load(&project_root),
+        threads: threads::ThreadStore::load(&project_root),
+        http: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .unwrap_or_default(),
+        moviebox: moviebox::MovieBoxClient::new(),
     };
 
     let cors = CorsLayer::new()
@@ -98,6 +112,21 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/jobs/{id}/keyframes/{filename}", get(serve_keyframe))
         .route("/api/jobs/{id}/send-to-premiere", post(send_to_premiere))
         .route("/api/premiere/status", get(premiere_status))
+        .route("/api/styles", get(list_styles))
+        .route("/api/ingest/stream", post(ingest_stream))
+        .route("/api/library", get(list_library))
+        .route("/api/library/{id}", axum::routing::delete(delete_library_item))
+        .route("/api/library/{id}/thumb", get(library_thumb))
+        .route("/api/library/{id}/media", get(library_media))
+        .route("/api/jobs/{id}/render-final", post(render_final))
+        .route("/api/moviebox/search", get(moviebox_search))
+        .route("/api/moviebox/home", get(moviebox_home))
+        .route("/api/moviebox/title/{id}", get(moviebox_title))
+        .route("/api/moviebox/streams", get(moviebox_streams))
+        .route("/api/moviebox/use", post(moviebox_use))
+        .route("/api/threads", get(list_threads).post(create_thread))
+        .route("/api/threads/{id}", get(get_thread).delete(delete_thread))
+        .route("/api/threads/{id}/message", post(post_thread_message))
         .route("/ws/jobs/{id}", get(ws_job_stream))
         .route("/ws/premiere", get(ws_premiere_bridge))
         .layer(DefaultBodyLimit::max(512 * 1024 * 1024)) // 512MB media uploads
@@ -366,19 +395,14 @@ async fn get_job(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
-async fn run_job(
-    State(state): State<AppState>,
-    Json(req): Json<ChatRunRequest>,
-) -> Result<Json<JobState>, (StatusCode, String)> {
-    let skills_list = state.skills.read().await.clone();
+async fn spawn_cutcraft_job(
+    state: &AppState,
+    skill: SkillManifest,
+    req: ChatRunRequest,
+    assistant_intro: String,
+    plan_json: Option<serde_json::Value>,
+) -> JobState {
     let cfg = state.config.read().await.clone();
-    let decision = agent::runtime::plan_request(&req, &skills_list, &cfg, Some(&state.usage)).await;
-
-    let skill = skills_list
-        .into_iter()
-        .find(|s| s.id == decision.skill_id)
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, format!("Skill '{}' not found", decision.skill_id)))?;
-
     let job_id = Uuid::new_v4().to_string();
     let now = Utc::now();
     let model_label = cfg.active_preset(req.model.as_deref()).label;
@@ -394,7 +418,7 @@ async fn run_job(
         updated_at: now,
         elapsed_sec: 0.0,
         steps: skills::runner::initial_steps_for_skill(&skill),
-        assistant_message: decision.assistant_intro,
+        assistant_message: assistant_intro,
         error: None,
         timeline: None,
         exports: None,
@@ -414,9 +438,26 @@ async fn run_job(
     };
 
     tokio::spawn(async move {
-        skills::runner::execute_skill_job(ctx, skill, req, decision.plan_json).await;
+        skills::runner::execute_skill_job(ctx, skill, req, plan_json).await;
     });
 
+    job
+}
+
+async fn run_job(
+    State(state): State<AppState>,
+    Json(req): Json<ChatRunRequest>,
+) -> Result<Json<JobState>, (StatusCode, String)> {
+    let skills_list = state.skills.read().await.clone();
+    let cfg = state.config.read().await.clone();
+    let decision = agent::runtime::plan_request(&req, &skills_list, &cfg, Some(&state.usage)).await;
+
+    let skill = skills_list
+        .into_iter()
+        .find(|s| s.id == decision.skill_id)
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, format!("Skill '{}' not found", decision.skill_id)))?;
+
+    let job = spawn_cutcraft_job(&state, skill, req, decision.assistant_intro, decision.plan_json).await;
     Ok(Json(job))
 }
 
@@ -441,6 +482,7 @@ async fn download_export(
         "captions_srt" | "srt" => exports.captions_srt,
         "timeline_json" | "json" => exports.timeline_json,
         "preview_video" | "video" => exports.preview_video,
+        "final_video" | "final" => exports.final_video,
         _ => None,
     }
     .ok_or(StatusCode::NOT_FOUND)?;
@@ -457,7 +499,7 @@ async fn download_export(
         "otio_json" | "otio" | "timeline_json" | "json" => "application/json",
         "captions_srt" | "srt" => "application/x-subrip",
         "extendscript_jsx" | "jsx" | "after_effects_jsx" | "ae_jsx" | "ae" => "application/javascript",
-        "preview_video" | "video" => "video/mp4",
+        "preview_video" | "video" | "final_video" | "final" => "video/mp4",
         _ => "application/octet-stream",
     };
 
@@ -465,6 +507,7 @@ async fn download_export(
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     if kind != "preview_video" && kind != "video" {
+        // (final_video falls through: served as an attachment so "Download" saves it)
         if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", fname)) {
             resp.headers_mut().insert(header::CONTENT_DISPOSITION, cd);
         }
@@ -532,8 +575,395 @@ async fn send_to_premiere(
     })))
 }
 
+async fn list_styles() -> Json<&'static [pipeline::edit_planner::EditStyle]> {
+    Json(pipeline::edit_planner::EDIT_STYLES)
+}
+
+async fn ingest_stream(
+    State(state): State<AppState>,
+    Json(req): Json<library::IngestRequest>,
+) -> Result<Json<library::LibraryItem>, (StatusCode, String)> {
+    let url = req.url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        // local file handoff: register instantly
+        let p = PathBuf::from(url);
+        if !p.exists() {
+            return Err((StatusCode::BAD_REQUEST, format!("Not a URL or existing file: {}", url)));
+        }
+    }
+    tracing::info!(
+        "Ingest from {}: {}",
+        req.source.as_deref().unwrap_or("api"),
+        req.title.as_deref().unwrap_or("(untitled)")
+    );
+    Ok(Json(state.library.ingest(req, state.http.clone()).await))
+}
+
+async fn list_library(State(state): State<AppState>) -> Json<Vec<library::LibraryItem>> {
+    Json(state.library.list().await)
+}
+
+async fn delete_library_item(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> StatusCode {
+    if state.library.remove(&id).await {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
+async fn library_thumb(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Response, StatusCode> {
+    let item = state.library.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let p = item.thumb_path.ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&p).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp = bytes.into_response();
+    resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=3600"));
+    Ok(resp)
+}
+
+async fn library_media(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    req: axum::extract::Request,
+) -> Result<Response, StatusCode> {
+    use tower::ServiceExt;
+    let item = state.library.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let p = item.path.ok_or(StatusCode::NOT_FOUND)?;
+    ServeFile::new(p)
+        .oneshot(req)
+        .await
+        .map(|r| r.into_response())
+        .map_err(|_| StatusCode::NOT_FOUND)
+}
+
+/// Re-renders a finished seamless edit at full 1080x1920 quality.
+async fn render_final(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<JobState>, (StatusCode, String)> {
+    let job = state
+        .jobs
+        .read()
+        .await
+        .get(&id)
+        .cloned()
+        .ok_or((StatusCode::NOT_FOUND, "Job not found".into()))?;
+    let job_dir = state.project_root.join("data").join("jobs").join(&id);
+    let spec_path = job_dir.join("seamless_spec.json");
+    let raw = tokio::fs::read_to_string(&spec_path)
+        .await
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Only seamless-engine edits can be re-rendered".into()))?;
+    let mut spec: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    spec["quality"] = serde_json::json!("final");
+    spec["width"] = serde_json::json!(1080);
+    spec["height"] = serde_json::json!(1920);
+    let final_spec = job_dir.join("seamless_spec_final.json");
+    tokio::fs::write(&final_spec, spec.to_string())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let name = job.timeline.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| "CutCraft_Edit".into());
+    let out = skills::runner::run_seamless_engine(&state.project_root, &final_spec, &job_dir, &name, "1080p", |_p| async {})
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut map = state.jobs.write().await;
+    let j = map.get_mut(&id).ok_or((StatusCode::NOT_FOUND, "Job vanished".into()))?;
+    if let Some(ex) = j.exports.as_mut() {
+        ex.final_video = Some(pipeline::downloader::strip_win_prefix(&out));
+    }
+    j.updated_at = Utc::now();
+    let snapshot = j.clone();
+    let _ = state.job_tx.send(snapshot.clone());
+    Ok(Json(snapshot))
+}
+
 async fn premiere_status(State(state): State<AppState>) -> Json<BridgeStatus> {
     Json(state.premiere_bridge.status().await)
+}
+
+#[derive(Deserialize)]
+struct CreateThreadReq {
+    #[serde(default)]
+    title: Option<String>,
+}
+
+async fn list_threads(State(state): State<AppState>) -> Json<Vec<threads::DirectorThread>> {
+    Json(state.threads.list().await)
+}
+
+async fn create_thread(
+    State(state): State<AppState>,
+    body: Option<Json<CreateThreadReq>>,
+) -> Json<threads::DirectorThread> {
+    let title = body.and_then(|b| b.0.title);
+    Json(state.threads.create(title).await)
+}
+
+async fn get_thread(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<threads::DirectorThread>, StatusCode> {
+    state.threads.get(&id).await.map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn delete_thread(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> StatusCode {
+    if state.threads.delete(&id).await {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
+#[derive(Serialize)]
+struct ThreadTurnResponse {
+    thread: threads::DirectorThread,
+    job: Option<JobState>,
+}
+
+async fn post_thread_message(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<threads::ThreadMessageRequest>,
+) -> Result<Json<ThreadTurnResponse>, (StatusCode, String)> {
+    let mut thread = match state.threads.get(&id).await {
+        Some(t) => t,
+        None => state.threads.create(None).await,
+    };
+
+    // Merge attached files, URLs, and explicit options into thread state
+    for f in &req.local_files {
+        if !thread.local_files.contains(f) {
+            thread.local_files.push(f.clone());
+        }
+    }
+    if !req.local_files.is_empty() {
+        thread.local_files = req.local_files.clone();
+    }
+    for u in &req.media_urls {
+        if !thread.media_urls.contains(u) {
+            thread.media_urls.push(u.clone());
+        }
+    }
+    if let Some(s) = &req.style_id {
+        thread.selected_style = Some(s.clone());
+    }
+    if let Some(m) = &req.music_url {
+        if !m.trim().is_empty() {
+            thread.music_url = Some(m.trim().to_string());
+        }
+    }
+    if let Some(d) = req.duration_sec {
+        thread.duration_sec = Some(d);
+    }
+    if let Some(c) = &req.captions_text {
+        if !c.trim().is_empty() {
+            thread.captions_text = Some(c.trim().to_string());
+        }
+    }
+    if let Some(al) = &req.animation_level {
+        if !al.trim().is_empty() {
+            thread.animation_level = Some(al.trim().to_string());
+        }
+    }
+
+    // Mark previous unanswered questions as answered if user sent answers or text
+    if req.answers.is_some() || !req.text.trim().is_empty() {
+        for m in &mut thread.messages {
+            if !m.questions.is_empty() && !m.answered {
+                m.answered = true;
+                m.selected_answers = req.answers.clone();
+            }
+        }
+    }
+
+    let mut user_summary = req.text.trim().to_string();
+    if user_summary.is_empty() {
+        if let Some(ans) = &req.answers {
+            let parts: Vec<String> = ans
+                .iter()
+                .map(|(k, vals)| format!("{}: {}", k, vals.join(", ")))
+                .collect();
+            user_summary = parts.join(" · ");
+        } else if let Some(st) = &req.style_id {
+            user_summary = format!("Make a {} edit", st);
+        } else {
+            user_summary = "Edit my attached clips".to_string();
+        }
+    }
+
+    if thread.title == "New edit" && !user_summary.is_empty() {
+        let clip_hint = thread
+            .local_files
+            .first()
+            .and_then(|p| Path::new(p).file_stem())
+            .map(|s| s.to_string_lossy().to_string());
+        thread.title = clip_hint
+            .unwrap_or_else(|| user_summary.chars().take(32).collect());
+    }
+
+    let attachment_names: Vec<String> = thread
+        .local_files
+        .iter()
+        .filter_map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()))
+        .collect();
+
+    thread.messages.push(threads::ThreadMessage {
+        id: Uuid::new_v4().to_string()[..8].to_string(),
+        role: "user".to_string(),
+        text: user_summary.clone(),
+        timestamp: Utc::now(),
+        attachments: attachment_names,
+        questions: vec![],
+        answered: false,
+        selected_answers: None,
+        blueprint: None,
+        job_id: None,
+    });
+
+    let media = threads::inspect_media(&thread.local_files).await;
+    let cfg = state.config.read().await.clone();
+    let outcome = agent::runtime::run_director_turn(
+        &thread,
+        &req,
+        &media,
+        &cfg,
+        Some(&state.usage),
+    )
+    .await;
+
+    let mut spawned_job: Option<JobState> = None;
+
+    match outcome {
+        agent::runtime::DirectorTurnOutcome::Ask { reply, questions } => {
+            thread.messages.push(threads::ThreadMessage {
+                id: Uuid::new_v4().to_string()[..8].to_string(),
+                role: "assistant".to_string(),
+                text: reply,
+                timestamp: Utc::now(),
+                attachments: vec![],
+                questions,
+                answered: false,
+                selected_answers: None,
+                blueprint: None,
+                job_id: None,
+            });
+        }
+        agent::runtime::DirectorTurnOutcome::Chat { reply } => {
+            thread.messages.push(threads::ThreadMessage {
+                id: Uuid::new_v4().to_string()[..8].to_string(),
+                role: "assistant".to_string(),
+                text: reply,
+                timestamp: Utc::now(),
+                attachments: vec![],
+                questions: vec![],
+                answered: false,
+                selected_answers: None,
+                blueprint: None,
+                job_id: None,
+            });
+        }
+        agent::runtime::DirectorTurnOutcome::RenderFinal { reply } => {
+            let mut final_job: Option<JobState> = None;
+            if let Some(jid) = thread.active_job_id.clone() {
+                if let Ok(Json(j)) = render_final(State(state.clone()), AxumPath(jid)).await {
+                    final_job = Some(j);
+                }
+            }
+            thread.messages.push(threads::ThreadMessage {
+                id: Uuid::new_v4().to_string()[..8].to_string(),
+                role: "assistant".to_string(),
+                text: reply,
+                timestamp: Utc::now(),
+                attachments: vec![],
+                questions: vec![],
+                answered: false,
+                selected_answers: None,
+                blueprint: None,
+                job_id: final_job.as_ref().map(|j| j.id.clone()),
+            });
+            spawned_job = final_job;
+        }
+        agent::runtime::DirectorTurnOutcome::Build { reply, blueprint } => {
+            thread.selected_style = Some(blueprint.style_id.clone());
+            thread.music_mode = Some(blueprint.music_mode.clone());
+            thread.captions_mode = Some(blueprint.captions_mode.clone());
+            thread.dialogue_hook = Some(blueprint.dialogue_hook);
+            thread.bw_post_drop = Some(blueprint.bw_post_drop);
+            thread.animation_level = Some(blueprint.animation_level.clone());
+            thread.latest_blueprint = Some(blueprint.clone());
+
+            let skills_list = state.skills.read().await.clone();
+            let skill = skills_list
+                .iter()
+                .find(|s| s.builtin_pipeline.as_deref() == Some("edit"))
+                .cloned()
+                .or_else(|| skills_list.into_iter().next())
+                .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Edit skill missing".to_string()))?;
+
+            let mut opts = serde_json::Map::new();
+            opts.insert("style".to_string(), serde_json::json!(blueprint.style_id));
+            opts.insert("framing".to_string(), serde_json::json!(blueprint.framing));
+            opts.insert("duration_sec".to_string(), serde_json::json!(blueprint.duration_sec));
+            opts.insert("music_mode".to_string(), serde_json::json!(blueprint.music_mode));
+            opts.insert("dialogue_hook".to_string(), serde_json::json!(blueprint.dialogue_hook));
+            opts.insert("captions_mode".to_string(), serde_json::json!(blueprint.captions_mode));
+            opts.insert("bw_post_drop".to_string(), serde_json::json!(blueprint.bw_post_drop));
+            opts.insert("animation_level".to_string(), serde_json::json!(blueprint.animation_level));
+            if let Some(tt) = &blueprint.top_title {
+                opts.insert("top_title".to_string(), serde_json::json!(tt));
+            }
+            if let Some(bt) = &blueprint.bottom_tag {
+                opts.insert("bottom_tag".to_string(), serde_json::json!(bt));
+            }
+            if let Some(mu) = &blueprint.music_url {
+                opts.insert("music_url".to_string(), serde_json::json!(mu));
+            }
+            if !blueprint.captions_preview.is_empty() {
+                opts.insert("captions".to_string(), serde_json::json!(blueprint.captions_preview.join(" | ")));
+            }
+
+            let job_req = ChatRunRequest {
+                message: format!("{} ({})", user_summary, blueprint.director_notes),
+                skill_id: Some(skill.id.clone()),
+                model: req.model.clone(),
+                media_urls: thread.media_urls.clone(),
+                local_files: thread.local_files.clone(),
+                options: opts.into_iter().collect(),
+            };
+
+            let job = spawn_cutcraft_job(&state, skill, job_req, reply.clone(), None).await;
+            thread.active_job_id = Some(job.id.clone());
+            thread.messages.push(threads::ThreadMessage {
+                id: Uuid::new_v4().to_string()[..8].to_string(),
+                role: "assistant".to_string(),
+                text: reply,
+                timestamp: Utc::now(),
+                attachments: vec![],
+                questions: vec![],
+                answered: false,
+                selected_answers: None,
+                blueprint: Some(blueprint),
+                job_id: Some(job.id.clone()),
+            });
+            spawned_job = Some(job);
+        }
+    }
+
+    thread.updated_at = Utc::now();
+    state.threads.save_thread(&thread).await;
+    Ok(Json(ThreadTurnResponse {
+        thread,
+        job: spawned_job,
+    }))
 }
 
 async fn ws_job_stream(
@@ -718,5 +1148,221 @@ mod tests {
         assert!(found.iter().any(|s| s.id == "ai-pov-story"));
         assert!(found.iter().any(|s| s.id == "smart-clean"));
         assert!(found.iter().any(|s| s.id == "craftee-flims"));
+    }
+}
+
+// ---------------------------------------------------------------- MovieBox source
+
+type ApiErr = (StatusCode, String);
+
+fn mb_err<E: std::fmt::Display>(e: E) -> ApiErr {
+    (StatusCode::BAD_GATEWAY, format!("MovieBox: {}", e))
+}
+
+#[derive(Deserialize)]
+struct MbSearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    page: Option<usize>,
+}
+
+async fn moviebox_search(
+    State(state): State<AppState>,
+    Query(q): Query<MbSearchQuery>,
+) -> Result<Json<Vec<moviebox::Title>>, ApiErr> {
+    let term = q.q.trim();
+    if term.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    state.moviebox.search_titles(term, q.page.unwrap_or(1).max(1)).await.map(Json).map_err(mb_err)
+}
+
+async fn moviebox_home(State(state): State<AppState>) -> Result<Json<Vec<moviebox::Shelf>>, ApiErr> {
+    state.moviebox.home().await.map(Json).map_err(mb_err)
+}
+
+async fn moviebox_title(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<moviebox::TitleDetails>, ApiErr> {
+    state.moviebox.title_details(&id).await.map(Json).map_err(mb_err)
+}
+
+#[derive(Deserialize)]
+struct MbStreamQuery {
+    id: String,
+    #[serde(default)]
+    season: u64,
+    #[serde(default)]
+    episode: u64,
+}
+
+#[derive(Serialize)]
+struct MbStreams {
+    streams: Vec<moviebox::Stream>,
+    subtitles: Vec<moviebox::Subtitle>,
+}
+
+async fn moviebox_streams(
+    State(state): State<AppState>,
+    Query(q): Query<MbStreamQuery>,
+) -> Result<Json<MbStreams>, ApiErr> {
+    let set = state.moviebox.stream_set(&q.id, q.season, q.episode).await.map_err(mb_err)?;
+    let subtitles = state.moviebox.subtitles_for(&q.id, &set).await;
+    Ok(Json(MbStreams { streams: set.streams, subtitles }))
+}
+
+#[derive(Deserialize)]
+struct MbUseRequest {
+    id: String,
+    #[serde(default)]
+    season: u64,
+    #[serde(default)]
+    episode: u64,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    cover_url: Option<String>,
+    /// "highlights" (default) | "range" | "full"
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    start_sec: Option<f64>,
+    #[serde(default)]
+    duration_sec: Option<f64>,
+    /// Number of highlight windows (default scales with runtime).
+    #[serde(default)]
+    clips: Option<usize>,
+    /// Pin a specific stream from /streams; otherwise the best ≤1080p MP4 is used.
+    #[serde(default)]
+    stream_url: Option<String>,
+    /// Subtitle language code / name, or "none". Defaults to English.
+    #[serde(default)]
+    subtitle_lang: Option<String>,
+}
+
+/// Evenly spread highlight windows over the body of a title, skipping cold
+/// opens/intros at the start and credits at the end.
+fn highlight_windows(total: f64, episode: bool, clips: Option<usize>) -> Vec<(f64, f64)> {
+    let (lo, hi) = if episode { (0.04, 0.92) } else { (0.05, 0.88) };
+    let seg = if total < 600.0 { 8.0 } else { 12.0 };
+    let span = (hi - lo) * total;
+    let n = clips
+        .unwrap_or_else(|| ((total / 300.0).round() as usize).clamp(8, 14))
+        .clamp(1, 30)
+        .min(((span / seg).floor() as usize).max(1));
+    (0..n)
+        .map(|i| {
+            let center = lo * total + span * (i as f64 + 0.5) / n as f64;
+            ((center - seg / 2.0).max(0.0), seg)
+        })
+        .collect()
+}
+
+async fn moviebox_use(
+    State(state): State<AppState>,
+    Json(req): Json<MbUseRequest>,
+) -> Result<Json<library::LibraryItem>, ApiErr> {
+    let mb = &state.moviebox;
+    let set = mb.stream_set(&req.id, req.season, req.episode).await.map_err(mb_err)?;
+    let streams = &set.streams;
+    let stream = req
+        .stream_url
+        .as_deref()
+        .and_then(|u| streams.iter().find(|s| s.url == u))
+        .or_else(|| {
+            streams
+                .iter()
+                .filter(|s| s.format == "mp4" && s.resolution.unwrap_or(720) <= 1080)
+                .max_by_key(|s| s.resolution.unwrap_or(0))
+        })
+        .or_else(|| streams.first())
+        .cloned()
+        .ok_or_else(|| mb_err("no playable stream"))?;
+
+    let want = req.subtitle_lang.clone().unwrap_or_else(|| "en".into()).to_lowercase();
+    let subtitle_url = if want == "none" {
+        None
+    } else {
+        let subs = mb.subtitles_for(&req.id, &set).await;
+        subs.iter()
+            .find(|s| s.lang.to_lowercase() == want || s.name.to_lowercase().starts_with(&want))
+            .or_else(|| subs.iter().find(|s| s.lang.starts_with("en")))
+            .map(|s| s.url.clone())
+    };
+
+    let episode = req.season > 0 || req.episode > 0;
+    let mode = req.mode.as_deref().unwrap_or("highlights");
+    let mut segments = Vec::new();
+    let (mut start_sec, mut duration_sec) = (None, None);
+    match mode {
+        "full" => {}
+        "range" => {
+            start_sec = req.start_sec.filter(|s| *s >= 0.0);
+            duration_sec = Some(req.duration_sec.unwrap_or(60.0).clamp(2.0, 1800.0));
+        }
+        _ => {
+            let total = match stream.duration_sec.map(|d| d as f64) {
+                Some(d) if d > 60.0 => Some(d),
+                _ => {
+                    let blob: String = stream.headers.iter().map(|(k, v)| format!("{}: {}\r\n", k, v)).collect();
+                    library_probe_duration(&stream.url, &blob).await
+                }
+            };
+            match total {
+                Some(t) => segments = highlight_windows(t, episode, req.clips),
+                None => duration_sec = Some(120.0),
+            }
+        }
+    }
+
+    let ingest = library::IngestRequest {
+        url: stream.url.clone(),
+        headers: stream.headers.clone(),
+        subtitle_url,
+        title: req.title.clone(),
+        provider: Some(format!("MovieBox {}", stream.resolution.map(|r| format!("{}p", r)).unwrap_or_default()).trim().to_string()),
+        source: Some(match mode {
+            "full" => "moviebox".into(),
+            "range" => "moviebox · clip".into(),
+            _ => "moviebox · highlights".into(),
+        }),
+        season: episode.then_some(req.season as u32),
+        episode: episode.then_some(req.episode as u32),
+        cover_url: req.cover_url.clone(),
+        start_sec,
+        duration_sec,
+        segments,
+        reencode: mode != "full",
+    };
+    tracing::info!("MovieBox → inbox: {} ({} mode)", req.title.as_deref().unwrap_or(&req.id), mode);
+    Ok(Json(state.library.ingest(ingest, state.http.clone()).await))
+}
+
+async fn library_probe_duration(url: &str, header_blob: &str) -> Option<f64> {
+    let mut cmd = tokio::process::Command::new("ffprobe");
+    cmd.args(["-v", "error"]);
+    if !header_blob.is_empty() {
+        cmd.args(["-headers", header_blob]);
+    }
+    cmd.args(["-show_entries", "format=duration", "-of", "default=nw=1:nk=1", url]);
+    let o = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output()).await.ok()?.ok()?;
+    String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok().filter(|d| *d > 0.0)
+}
+
+#[cfg(test)]
+mod moviebox_route_tests {
+    use super::highlight_windows;
+
+    #[test]
+    fn highlight_windows_cover_the_body() {
+        let w = highlight_windows(7200.0, false, None);
+        assert_eq!(w.len(), 14);
+        assert!(w[0].0 > 300.0, "skips the opening");
+        assert!(w.last().unwrap().0 + 12.0 < 7200.0 * 0.9, "skips credits");
+        assert!(w.windows(2).all(|p| p[1].0 > p[0].0 + p[0].1));
+        let e = highlight_windows(2700.0, true, Some(6));
+        assert_eq!(e.len(), 6);
     }
 }

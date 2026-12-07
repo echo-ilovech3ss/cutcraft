@@ -8,6 +8,16 @@ import type {
   ProviderKind,
   SendToPremiereResponse,
   SkillManifest,
+  EditStyle,
+  LibraryItem,
+  MbShelf,
+  MbStreams,
+  MbTitle,
+  MbTitleDetails,
+  MbUseRequest,
+  DirectorThread,
+  ThreadMessageRequest,
+  ThreadTurnResponse,
   UsageBudget,
   UsageSnapshot,
   VideoProbe,
@@ -95,6 +105,45 @@ export const api = {
     ),
 
   getPremiereStatus: () => jsonFetch<BridgeStatus>('/api/premiere/status'),
+
+  listStyles: () => jsonFetch<EditStyle[]>('/api/styles'),
+  listLibrary: () => jsonFetch<LibraryItem[]>('/api/library'),
+  deleteLibraryItem: async (id: string) => {
+    await fetch(`/api/library/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  libraryThumbUrl: (id: string) => `/api/library/${encodeURIComponent(id)}/thumb`,
+  ingestUrl: (url: string, title?: string) =>
+    jsonFetch<LibraryItem>('/api/ingest/stream', {
+      method: 'POST',
+      body: JSON.stringify({ url, title, source: 'cutcraft-ui' }),
+    }),
+  mbHome: () => jsonFetch<MbShelf[]>('/api/moviebox/home'),
+  mbSearch: (q: string) => jsonFetch<MbTitle[]>(`/api/moviebox/search?q=${encodeURIComponent(q)}`),
+  mbTitle: (id: string) => jsonFetch<MbTitleDetails>(`/api/moviebox/title/${encodeURIComponent(id)}`),
+  mbStreams: (id: string, season: number, episode: number) =>
+    jsonFetch<MbStreams>(
+      `/api/moviebox/streams?id=${encodeURIComponent(id)}&season=${season}&episode=${episode}`
+    ),
+  mbUse: (req: MbUseRequest) =>
+    jsonFetch<LibraryItem>('/api/moviebox/use', { method: 'POST', body: JSON.stringify(req) }),
+  renderFinal: (jobId: string) =>
+    jsonFetch<JobState>(`/api/jobs/${encodeURIComponent(jobId)}/render-final`, { method: 'POST' }),
+
+  listThreads: () => jsonFetch<DirectorThread[]>('/api/threads'),
+  createThread: (title?: string) =>
+    jsonFetch<DirectorThread>('/api/threads', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    }),
+  getThread: (id: string) => jsonFetch<DirectorThread>(`/api/threads/${encodeURIComponent(id)}`),
+  deleteThread: async (id: string) => {
+    await fetch(`/api/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  postThreadMessage: (threadId: string, req: ThreadMessageRequest) =>
+    jsonFetch<ThreadTurnResponse>(`/api/threads/${encodeURIComponent(threadId)}/message`, {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
 
   downloadUrl: (jobId: string, kind: string) =>
     `/api/jobs/${encodeURIComponent(jobId)}/download/${encodeURIComponent(kind)}`,

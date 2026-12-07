@@ -339,3 +339,99 @@ fn extract_vad_intervals(
 
     (speech, silence)
 }
+
+/// 20 Hz loudness envelopes of the full mix and the sub-bass band (<180 Hz), each
+/// normalized to [0,1]. Used to find the real drop of a song so an edit can be timed
+/// around it (drops are where the bass comes back in).
+pub async fn energy_envelopes(path: &Path) -> Result<(Vec<f32>, Vec<f32>)> {
+    const SR: usize = 8_000;
+    const HOP: usize = SR / 20;
+    let output = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-i",
+            &path.to_string_lossy(),
+            "-vn",
+            "-filter_complex",
+            "[0:a]aformat=channel_layouts=mono,asplit[a][b];[b]lowpass=f=180,lowpass=f=180[bl];[a][bl]amerge=inputs=2",
+            "-ar",
+            &SR.to_string(),
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .output()
+        .await
+        .context("Failed to spawn ffmpeg for energy envelope")?;
+    if !output.status.success() || output.stdout.len() < HOP * 4 * 4 {
+        anyhow::bail!("no audio for energy envelope");
+    }
+    let raw = output.stdout;
+    let frames = raw.len() / 4;
+    let mut full = Vec::with_capacity(frames / HOP + 1);
+    let mut bass = Vec::with_capacity(frames / HOP + 1);
+    let (mut sf, mut sb, mut n) = (0.0f64, 0.0f64, 0usize);
+    for ch in raw.chunks_exact(4) {
+        let l = i16::from_le_bytes([ch[0], ch[1]]) as f64 / 32768.0;
+        let r = i16::from_le_bytes([ch[2], ch[3]]) as f64 / 32768.0;
+        sf += l * l;
+        sb += r * r;
+        n += 1;
+        if n == HOP {
+            full.push((sf / n as f64).sqrt() as f32);
+            bass.push((sb / n as f64).sqrt() as f32);
+            sf = 0.0;
+            sb = 0.0;
+            n = 0;
+        }
+    }
+    let norm = |v: &mut Vec<f32>| {
+        let mut sorted = v.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let p98 = sorted.get(sorted.len() * 98 / 100).copied().unwrap_or(1.0).max(1e-6);
+        for x in v.iter_mut() {
+            *x = (*x / p98).min(1.0);
+        }
+    };
+    norm(&mut full);
+    norm(&mut bass);
+    Ok((full, bass))
+}
+
+/// Finds the most likely drop (in seconds) of a track from its 20 Hz envelopes:
+/// the beat where loudness after (3s) most exceeds loudness before (3s), weighted by
+/// how loud the post-drop section is and how much sub-bass returns.
+pub fn detect_drop_sec(full: &[f32], bass: &[f32], beats: &[f64], min_sec: f64) -> Option<f64> {
+    if full.len() < 20 * 8 {
+        return None;
+    }
+    let dur = full.len() as f64 / 20.0;
+    let mean = |v: &[f32], a: f64, b: f64| -> f64 {
+        let i0 = ((a * 20.0).max(0.0) as usize).min(v.len());
+        let i1 = ((b * 20.0).max(0.0) as usize).min(v.len());
+        if i1 <= i0 {
+            return 0.0;
+        }
+        v[i0..i1].iter().map(|x| *x as f64).sum::<f64>() / (i1 - i0) as f64
+    };
+    let cands: Vec<f64> = if beats.len() >= 8 {
+        beats.to_vec()
+    } else {
+        (0..(dur * 4.0) as usize).map(|i| i as f64 * 0.25).collect()
+    };
+    let mut best: Option<(f64, f64)> = None;
+    for &t in &cands {
+        if t < min_sec || t > dur - 4.0 {
+            continue;
+        }
+        let pre = 0.5 * mean(full, t - 3.0, t - 0.1) + 0.5 * mean(bass, t - 3.0, t - 0.1);
+        let post = 0.5 * mean(full, t + 0.05, t + 3.0) + 0.5 * mean(bass, t + 0.05, t + 3.0);
+        let bass_jump = mean(bass, t + 0.05, t + 1.5) - mean(bass, t - 1.5, t - 0.05);
+        let score = (post / (pre + 0.08)) * post + bass_jump.max(0.0) * 1.5;
+        if best.map(|(_, s)| score > s).unwrap_or(true) {
+            best = Some((t, score));
+        }
+    }
+    best.map(|(t, _)| t)
+}

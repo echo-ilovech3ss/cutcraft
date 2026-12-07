@@ -278,6 +278,9 @@ pub struct JobExports {
     pub captions_srt: Option<String>,
     pub timeline_json: Option<String>,
     pub preview_video: Option<String>,
+    /// Full-quality 1080x1920 render (seamless engine), produced on demand.
+    #[serde(default)]
+    pub final_video: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

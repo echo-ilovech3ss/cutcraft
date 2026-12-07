@@ -1,0 +1,58 @@
+{
+  "phonk_velocity": {
+    "file": "phonk_velocity.wav",
+    "title": "REVENGE (Super Slowed) - Viral Phonk",
+    "bpm": 123.0,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 61
+  },
+  "hype_phonk": {
+    "file": "hype_phonk.wav",
+    "title": "MATADORA - Bass Boosted Viral Phonk",
+    "bpm": 129.2,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 65
+  },
+  "cinema_epic": {
+    "file": "cinema_epic.wav",
+    "title": "Shell Ghost - Epic Tension Trailer",
+    "bpm": 143.6,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 72
+  },
+  "dark_psych": {
+    "file": "dark_psych.wav",
+    "title": "Silent Descent - Dark Atmospheric Suspense",
+    "bpm": 136.0,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 33
+  },
+  "lofi_aesthetic": {
+    "file": "lofi_aesthetic.wav",
+    "title": "Hazy After Hours - Dreamy Aesthetic Beat",
+    "bpm": 123.0,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 60
+  },
+  "horror_dread": {
+    "file": "horror_dread.wav",
+    "title": "Fright Night - Horror Tension",
+    "bpm": 92.3,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 47
+  },
+  "anime_overdrive": {
+    "file": "anime_overdrive.wav",
+    "title": "XCOOL - Aggressive Drift Phonk",
+    "bpm": 103.4,
+    "drop_sec": 4.0,
+    "duration_sec": 30.0,
+    "beats_count": 49
+  }
+}

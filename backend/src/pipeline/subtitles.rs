@@ -513,6 +513,115 @@ pub async fn generate_contact_sheet(
         return Ok(None);
     }
 
+    let mut samples: Vec<(String, f64, String)> = Vec::new();
+    for (slot, cand) in candidates.iter().take(16).enumerate() {
+        let Some(probe) = probes.get(cand.asset_index) else {
+            continue;
+        };
+        if probe.path.trim().is_empty() {
+            continue;
+        }
+        let max_seek = (probe.duration_sec - 0.05).max(0.0);
+        let mid_sec = ((cand.start_sec + cand.end_sec) * 0.5).clamp(0.0, max_seek);
+        let label = format!("#{:02} {}", slot, format_mmss_tenths(mid_sec));
+        samples.push((probe.path.clone(), mid_sec, label));
+    }
+
+    build_4x4_labeled_sheet(&samples, out_jpg).await
+}
+
+/// Extracts a 4×4 (16-frame) multi-frame **motion filmstrip** (`motion_sheet.jpg`) from the top
+/// hero windows (4 consecutive frames per window spaced ~110ms apart, or 8–16 frames when fewer
+/// windows exist) so a vision model or editor can read multiple frames in 1 image and inspect
+/// intra-shot animations, camera shakes, speed ramps, and transitions directly.
+pub async fn generate_motion_filmstrip(
+    candidates: &[HeroCandidate],
+    probes: &[VideoProbe],
+    out_jpg: &Path,
+) -> Result<Option<String>> {
+    if candidates.is_empty() || probes.is_empty() {
+        return Ok(None);
+    }
+
+    let valid: Vec<(usize, &HeroCandidate, &VideoProbe)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, c)| {
+            let p = probes.get(c.asset_index)?;
+            if p.path.trim().is_empty() || p.duration_sec <= 0.08 {
+                None
+            } else {
+                Some((slot, c, p))
+            }
+        })
+        .take(4)
+        .collect();
+
+    if valid.is_empty() {
+        return Ok(None);
+    }
+
+    let frames_per_row = (16 / valid.len()).max(1);
+    let step_sec = 0.11f64;
+    let mut samples: Vec<(String, f64, String)> = Vec::with_capacity(16);
+
+    for (slot, cand, probe) in valid {
+        let max_seek = (probe.duration_sec - 0.04).max(0.0);
+        let center = ((cand.start_sec + cand.end_sec) * 0.5).clamp(0.0, max_seek);
+        let half_span = ((frames_per_row - 1) as f64) * step_sec * 0.5;
+        let row_start = (center - half_span).clamp(0.0, (max_seek - half_span * 2.0).max(0.0));
+        for k in 0..frames_per_row {
+            let t = (row_start + k as f64 * step_sec).clamp(0.0, max_seek);
+            let label = format!("#{:02}f{} {}", slot, k, format_mmss_hundredths(t));
+            samples.push((probe.path.clone(), t, label));
+        }
+    }
+
+    build_4x4_labeled_sheet(&samples, out_jpg).await
+}
+
+/// Extracts a 4×4 (16-frame) multi-frame transition/animation burst sheet from a single video
+/// around `anchor_times_sec` (4 consecutive frames spaced 100ms apart per anchor, spanning cut
+/// boundaries and animation bursts). Falls back to 16 evenly/10fps-spaced frames from the start.
+pub async fn generate_video_burst_sheet(
+    video_path: &Path,
+    duration_sec: f64,
+    anchor_times_sec: &[f64],
+    out_jpg: &Path,
+) -> Result<Option<String>> {
+    if !video_path.exists() || duration_sec <= 0.08 {
+        return Ok(None);
+    }
+    let path_str = video_path.to_string_lossy().to_string();
+    let max_seek = (duration_sec - 0.04).max(0.0);
+
+    let anchors: Vec<f64> = if anchor_times_sec.is_empty() {
+        vec![0.15, (duration_sec * 0.3).min(max_seek), (duration_sec * 0.55).min(max_seek), (duration_sec * 0.8).min(max_seek)]
+    } else {
+        anchor_times_sec.iter().copied().take(4).collect()
+    };
+
+    let per_anchor = (16 / anchors.len().max(1)).max(1);
+    let mut samples: Vec<(String, f64, String)> = Vec::with_capacity(16);
+    for (row, &anchor) in anchors.iter().enumerate() {
+        let start = (anchor - 0.15).clamp(0.0, (max_seek - 0.30).max(0.0));
+        for k in 0..per_anchor {
+            let t = (start + k as f64 * 0.10).clamp(0.0, max_seek);
+            samples.push((path_str.clone(), t, format!("B{}f{} {}", row + 1, k, format_mmss_hundredths(t))));
+        }
+    }
+
+    build_4x4_labeled_sheet(&samples, out_jpg).await
+}
+
+async fn build_4x4_labeled_sheet(
+    samples: &[(String, f64, String)],
+    out_jpg: &Path,
+) -> Result<Option<String>> {
+    if samples.is_empty() {
+        return Ok(None);
+    }
+
     if let Some(parent) = out_jpg.parent() {
         if !parent.as_os_str().is_empty() {
             tokio::fs::create_dir_all(parent)
@@ -529,37 +638,25 @@ pub async fn generate_contact_sheet(
     let font_arg = detect_drawtext_font_arg();
     let mut extracted_count: usize = 0;
 
-    for (slot, cand) in candidates.iter().take(16).enumerate() {
-        let Some(probe) = probes.get(cand.asset_index) else {
-            continue;
-        };
-        if probe.path.trim().is_empty() {
-            continue;
-        }
-
-        let max_seek = (probe.duration_sec - 0.05).max(0.0);
-        let mid_sec = ((cand.start_sec + cand.end_sec) * 0.5).clamp(0.0, max_seek);
+    for (video_path, seek_sec, label_text) in samples.iter().take(16) {
         let tile_path = temp_dir.join(format!("tile_{:02}.jpg", extracted_count));
-
-        let label_text = format!("#{:02} {}", slot, format_mmss_tenths(mid_sec));
-        let escaped_label = escape_drawtext(&label_text);
+        let escaped_label = escape_drawtext(label_text);
         let base_vf = "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:color=0x101014";
         let labeled_vf = if let Some(ref farg) = font_arg {
             format!(
-                "{},drawtext={}:text='{}':fontcolor=white:fontsize=18:box=1:boxcolor=black@0.68:boxborderw=5:x=8:y=8",
+                "{},drawtext={}:text='{}':fontcolor=white:fontsize=16:box=1:boxcolor=black@0.68:boxborderw=4:x=6:y=6",
                 base_vf, farg, escaped_label
             )
         } else {
             format!(
-                "{},drawtext=text='{}':fontcolor=white:fontsize=18:box=1:boxcolor=black@0.68:boxborderw=5:x=8:y=8",
+                "{},drawtext=text='{}':fontcolor=white:fontsize=16:box=1:boxcolor=black@0.68:boxborderw=4:x=6:y=6",
                 base_vf, escaped_label
             )
         };
 
-        let mut ok = extract_single_tile(&probe.path, mid_sec, &labeled_vf, &tile_path).await;
+        let mut ok = extract_single_tile(video_path, *seek_sec, &labeled_vf, &tile_path).await;
         if !ok {
-            // Fallback cleanly if drawtext/fontconfig is unavailable in the local ffmpeg build
-            ok = extract_single_tile(&probe.path, mid_sec, base_vf, &tile_path).await;
+            ok = extract_single_tile(video_path, *seek_sec, base_vf, &tile_path).await;
         }
         if ok {
             extracted_count += 1;
@@ -608,6 +705,46 @@ pub async fn generate_contact_sheet(
         }
         Err(err) => Err(err).context("Failed to spawn ffmpeg for contact sheet tiling"),
     }
+}
+
+/// Splits a multi-word sentence/line into punchy 1–`max_words` animated phrase chunks,
+/// preserving proportional timing across `[start_sec, end_sec]`.
+pub fn chunk_caption_phrases(text: &str, start_sec: f64, end_sec: f64, max_words: usize) -> Vec<TimedLine> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() || end_sec <= start_sec {
+        return Vec::new();
+    }
+    let chunk_size = max_words.clamp(1, 6);
+    if words.len() <= chunk_size {
+        return vec![TimedLine {
+            start_sec: round3(start_sec),
+            end_sec: round3(end_sec),
+            text: words.join(" "),
+        }];
+    }
+    let span = (end_sec - start_sec).max(0.15);
+    let total_chars: usize = words.iter().map(|w| w.chars().count().max(1)).sum();
+    let chunks: Vec<Vec<&str>> = words.chunks(chunk_size).map(|c| c.to_vec()).collect();
+    let mut out = Vec::with_capacity(chunks.len());
+    let mut cursor = start_sec;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let frac = if idx + 1 == chunks.len() {
+            (end_sec - cursor).max(0.12)
+        } else {
+            let chars: usize = chunk.iter().map(|w| w.chars().count().max(1)).sum();
+            (span * (chars as f64 / total_chars.max(1) as f64)).max(0.22)
+        };
+        let next = (cursor + frac).min(end_sec);
+        if next > cursor + 0.04 {
+            out.push(TimedLine {
+                start_sec: round3(cursor),
+                end_sec: round3(next),
+                text: chunk.join(" "),
+            });
+        }
+        cursor = next;
+    }
+    out
 }
 
 async fn extract_single_tile(video_path: &str, seek_sec: f64, vf: &str, out_path: &Path) -> bool {
@@ -666,6 +803,13 @@ fn format_mmss_tenths(sec: f64) -> String {
     let mins = (clamped / 60.0).floor() as u64;
     let rem = clamped - (mins as f64) * 60.0;
     format!("{:02}:{:04.1}", mins, rem)
+}
+
+fn format_mmss_hundredths(sec: f64) -> String {
+    let clamped = sec.max(0.0);
+    let mins = (clamped / 60.0).floor() as u64;
+    let rem = clamped - (mins as f64) * 60.0;
+    format!("{:02}:{:05.2}", mins, rem)
 }
 
 fn parse_arrow_range(line: &str) -> Option<(f64, f64)> {
@@ -1144,14 +1288,34 @@ in blackest night
 
         let sheet_jpg =
             std::env::temp_dir().join(format!("cutcraft_sheet_out_{}.jpg", Uuid::new_v4()));
-        let res = generate_contact_sheet(&candidates, &[probe], &sheet_jpg)
+        let res = generate_contact_sheet(&candidates, &[probe.clone()], &sheet_jpg)
             .await
             .unwrap();
         assert!(res.is_some());
         let bytes = std::fs::read(&sheet_jpg).unwrap();
         assert!(bytes.len() > 1000 && bytes[0] == 0xFF && bytes[1] == 0xD8);
 
+        let motion_jpg =
+            std::env::temp_dir().join(format!("cutcraft_motion_out_{}.jpg", Uuid::new_v4()));
+        let mres = generate_motion_filmstrip(&candidates, &[probe], &motion_jpg)
+            .await
+            .unwrap();
+        assert!(mres.is_some());
+        let mbytes = std::fs::read(&motion_jpg).unwrap();
+        assert!(mbytes.len() > 1000 && mbytes[0] == 0xFF && mbytes[1] == 0xD8);
+
         let _ = std::fs::remove_file(&tmp_vid);
         let _ = std::fs::remove_file(&sheet_jpg);
+        let _ = std::fs::remove_file(&motion_jpg);
+    }
+
+    #[test]
+    fn chunks_captions_into_snappy_phrases() {
+        let chunks = chunk_caption_phrases("OKAY CAN YOU JUST DO ME THE FAVOR PLEASE", 0.0, 2.4, 3);
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].text, "OKAY CAN YOU");
+        assert_eq!(chunks[1].text, "JUST DO ME");
+        assert_eq!(chunks[2].text, "THE FAVOR PLEASE");
+        assert!(chunks[0].end_sec <= chunks[1].start_sec + 1e-6);
     }
 }

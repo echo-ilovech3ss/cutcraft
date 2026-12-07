@@ -1,0 +1,349 @@
+{
+  "source": "CapCut live template catalogs + visually verified viral edit breakdowns",
+  "design_rules": {
+    "framing": "full_bleed_zero_borders",
+    "transitions": [
+      "wave_ripple",
+      "rebound_swing",
+      "bloom_flash",
+      "split_slide",
+      "whip_pan",
+      "zoom_blur",
+      "glitch",
+      "dissolve",
+      "cut"
+    ],
+    "compositing": [
+      "ghost_trail",
+      "bw_to_color",
+      "halation_bloom",
+      "motion_shake"
+    ],
+    "captions": "borderless_clean_shadow_glow",
+    "audio": "real_harvested_sfx_and_viral_tracks_zero_synthesis"
+  },
+  "beats_catalog": {
+    "phonk_velocity": {
+      "file": "phonk_velocity.wav",
+      "title": "REVENGE (Super Slowed) - Viral Phonk",
+      "bpm": 123.0,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 61
+    },
+    "hype_phonk": {
+      "file": "hype_phonk.wav",
+      "title": "MATADORA - Bass Boosted Viral Phonk",
+      "bpm": 129.2,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 65
+    },
+    "cinema_epic": {
+      "file": "cinema_epic.wav",
+      "title": "Shell Ghost - Epic Tension Trailer",
+      "bpm": 143.6,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 72
+    },
+    "dark_psych": {
+      "file": "dark_psych.wav",
+      "title": "Silent Descent - Dark Atmospheric Suspense",
+      "bpm": 136.0,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 33
+    },
+    "lofi_aesthetic": {
+      "file": "lofi_aesthetic.wav",
+      "title": "Hazy After Hours - Dreamy Aesthetic Beat",
+      "bpm": 123.0,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 60
+    },
+    "horror_dread": {
+      "file": "horror_dread.wav",
+      "title": "Fright Night - Horror Tension",
+      "bpm": 92.3,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 47
+    },
+    "anime_overdrive": {
+      "file": "anime_overdrive.wav",
+      "title": "XCOOL - Aggressive Drift Phonk",
+      "bpm": 103.4,
+      "drop_sec": 4.0,
+      "duration_sec": 30.0,
+      "beats_count": 49
+    }
+  },
+  "top_capcut_templates": [
+    {
+      "templateId": "7355524048987720968",
+      "title": "trend",
+      "usageAmount": 4143798,
+      "segmentAmount": 1,
+      "durationMs": 15138,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/velocityxslowmo-fightforthetop/7355524048987720968"
+    },
+    {
+      "templateId": "7481648661630356789",
+      "title": "VELOCITY",
+      "usageAmount": 2677421,
+      "segmentAmount": 3,
+      "durationMs": 10399,
+      "ratio": "3:4",
+      "width": 720,
+      "height": 960,
+      "url": "https://www.capcut.com/template-detail/velocity-dreamgirl-run-smooth-fyp/7481648661630356789"
+    },
+    {
+      "templateId": "7581373074755341585",
+      "title": "Viral template \u2764\ufe0f",
+      "usageAmount": 1967436,
+      "segmentAmount": 9,
+      "durationMs": 21158,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/capcut-trending-slowmo-viraltemplate-foryou/7581373074755341585"
+    },
+    {
+      "templateId": "7678580278159314197",
+      "title": "New Tending Slowmo \u2665\ufe0f",
+      "usageAmount": 1963657,
+      "segmentAmount": 1,
+      "durationMs": 22264,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/tanjidrahman-templateviral-fyp/7678580278159314197"
+    },
+    {
+      "templateId": "7627754280144997652",
+      "title": "gangstar vibe",
+      "usageAmount": 1848009,
+      "segmentAmount": 1,
+      "durationMs": 20010,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/vikkyeditzz-creator-hxeditzz-foryou-goviral-gangstar/7627754280144997652"
+    },
+    {
+      "templateId": "7610486328773496069",
+      "title": "PARANO ",
+      "usageAmount": 1740756,
+      "segmentAmount": 1,
+      "durationMs": 16033,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/slowmo-parano-velocity-fyp/7610486328773496069"
+    },
+    {
+      "templateId": "7259370674660052226",
+      "title": "2 foto geser",
+      "usageAmount": 1579723,
+      "segmentAmount": 2,
+      "durationMs": 11960,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/2-foto-geser/7259370674660052226"
+    },
+    {
+      "templateId": "7217545655626091778",
+      "title": "Banyak di sukai",
+      "usageAmount": 1261420,
+      "segmentAmount": 32,
+      "durationMs": 23851,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/Banyak-di-sukai/7217545655626091778"
+    },
+    {
+      "templateId": "7484899411638914357",
+      "title": "Trump decret green",
+      "usageAmount": 867075,
+      "segmentAmount": 1,
+      "durationMs": 8141,
+      "ratio": "16:9",
+      "width": 1280,
+      "height": 720,
+      "url": "https://www.capcut.com/template-detail/Greenscreen-meme-trump-fondvert/7484899411638914357"
+    },
+    {
+      "templateId": "7609646542437305605",
+      "title": "Bang Bang",
+      "usageAmount": 851587,
+      "segmentAmount": 11,
+      "durationMs": 11901,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1278,
+      "url": "https://www.capcut.com/template-detail/slowmo-hindisong/7609646542437305605"
+    },
+    {
+      "templateId": "7565144854364179765",
+      "title": "\ud83d\udd25 slowmo \ud83d\udd25",
+      "usageAmount": 814550,
+      "segmentAmount": 1,
+      "durationMs": 14834,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/viral-fyp-trend-capcut-template/7565144854364179765"
+    },
+    {
+      "templateId": "7221885795408366850",
+      "title": "wanna be yours.",
+      "usageAmount": 641587,
+      "segmentAmount": 1,
+      "durationMs": 29960,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/wanna-be-yours/7221885795408366850"
+    },
+    {
+      "templateId": "7227744600604167425",
+      "title": "frame aesthetic bgt",
+      "usageAmount": 385179,
+      "segmentAmount": 6,
+      "durationMs": 19250,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/frame-aesthetic-bgt/7227744600604167425"
+    },
+    {
+      "templateId": "7304510093452758277",
+      "title": "Current you-Past you",
+      "usageAmount": 334769,
+      "segmentAmount": 2,
+      "durationMs": 7780,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/template-detail/Current-you-Past-you/7304510093452758277"
+    },
+    {
+      "templateId": "7255216904363642113",
+      "title": "versi NO MIROR",
+      "usageAmount": 328559,
+      "segmentAmount": 5,
+      "durationMs": 11366,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/versi-NO-MIROR/7255216904363642113"
+    },
+    {
+      "templateId": "7411330659408547077",
+      "title": "Blue Mist SF3",
+      "usageAmount": 236836,
+      "segmentAmount": 1,
+      "durationMs": 15053,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/silverfairy3-smokeeffect-smoke-overlay-blue/7411330659408547077"
+    },
+    {
+      "templateId": "7261518864461221122",
+      "title": "Ciee ga bisa komen",
+      "usageAmount": 228848,
+      "segmentAmount": 2,
+      "durationMs": 14031,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/Ciee-ga-bisa-komen/7261518864461221122"
+    },
+    {
+      "templateId": "7245118226982554882",
+      "title": "GAK BAHAYA TAAA",
+      "usageAmount": 220337,
+      "segmentAmount": 2,
+      "durationMs": 18391,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/GAK-BAHAYA-TAAA/7245118226982554882"
+    },
+    {
+      "templateId": "7261045608268451074",
+      "title": "Aku mung dadi badute",
+      "usageAmount": 197799,
+      "segmentAmount": 1,
+      "durationMs": 22266,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/Aku-mung-dadi-badute/7261045608268451074"
+    },
+    {
+      "templateId": "7428451938225622327",
+      "title": "Halloween I ",
+      "usageAmount": 182780,
+      "segmentAmount": 1,
+      "durationMs": 7733,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/capcut-cupcut-cupcuttrendsvorlagen-halloween-New/7428451938225622327"
+    },
+    {
+      "templateId": "7270150061504417026",
+      "title": "stiker kece nihh wir",
+      "usageAmount": 181680,
+      "segmentAmount": 1,
+      "durationMs": 23383,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/stiker-kece-nihh-wir/7270150061504417026"
+    },
+    {
+      "templateId": "7601839463685197109",
+      "title": "HARD EDIT",
+      "usageAmount": 177980,
+      "segmentAmount": 19,
+      "durationMs": 14096,
+      "ratio": "1:1",
+      "width": 720,
+      "height": 720,
+      "url": "https://www.capcut.com/template-detail/HARD-EDIT/7601839463685197109"
+    },
+    {
+      "templateId": "7265958694817484033",
+      "title": "besok diajak balikan",
+      "usageAmount": 167839,
+      "segmentAmount": 2,
+      "durationMs": 14043,
+      "ratio": null,
+      "width": null,
+      "height": null,
+      "url": "https://www.capcut.com/id-id/template-detail/besok-diajak-balikan/7265958694817484033"
+    },
+    {
+      "templateId": "7430917929979366712",
+      "title": "Make any vid scary",
+      "usageAmount": 144383,
+      "segmentAmount": 1,
+      "durationMs": 13907,
+      "ratio": "9:16",
+      "width": 720,
+      "height": 1280,
+      "url": "https://www.capcut.com/template-detail/scary-scared-video-halloween-spooky-tiktoktrend/7430917929979366712"
+    }
+  ]
+}

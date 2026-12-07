@@ -1300,14 +1300,14 @@ def build_ffmpeg_audio_args(
 
     if len(mix_labels) == 1:
         filter_parts.append(
-            f"{mix_labels[0]}apad,atrim=0:{total_dur:.4f},"
+            f"{mix_labels[0]}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )
     else:
         joined = "".join(mix_labels)
         filter_parts.append(
             f"{joined}amix=inputs={len(mix_labels)}:duration=longest:dropout_transition=0:normalize=0,"
-            f"alimiter=limit=0.95,apad,atrim=0:{total_dur:.4f},"
+            f"alimiter=limit=0.95,apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )
 

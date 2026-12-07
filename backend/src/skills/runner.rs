@@ -6,7 +6,7 @@ use crate::models::{
     MotionTransform, ReferenceAnalysis, SkillManifest, StepStatus, TimelineIR, TimelineMarker,
     Track, VideoProbe, WorkflowStep,
 };
-use crate::pipeline::{assembler, audio, clip_miner, downloader, sfx, speech, subtitles, vision};
+use crate::pipeline::{assembler, audio, clip_miner, downloader, edit_planner, sfx, speech, subtitles, vision};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -85,6 +85,14 @@ pub fn initial_steps_for_skill(skill: &SkillManifest) -> Vec<WorkflowStep> {
             step("assemble", "Building 9:16 multi-layer timeline + Auto-SFX"),
             step("render", "Rendering 2026 60fps VFX MP4 + Premiere/AE"),
         ],
+        Some(p) if p == "edit" || p.starts_with("edit:") => vec![
+            step("ingest", "Ingesting clips, music & subtitles"),
+            step("mine", "Finding hero moments"),
+            step("beats", "Locking the beat grid & drop"),
+            step("curate", "Directing shot order"),
+            step("assemble", "Planning cuts, transitions & sound design"),
+            step("render", "Rendering seamless 60fps edit"),
+        ],
         Some("match-cut") => vec![
             step("ingest", "Analyzing clip motion & framing"),
             step("match", "Finding best match-cut order"),
@@ -128,6 +136,10 @@ pub async fn execute_skill_job(
         Some("smart-clean") => run_smart_clean(&ctx, &job_dir, &req).await,
         Some("auto-captions") => run_auto_captions(&ctx, &job_dir, &req).await,
         Some("match-cut") => run_match_cut(&ctx, &job_dir, &req).await,
+        Some(p) if p == "edit" || p.starts_with("edit:") => {
+            let style = resolve_edit_style(p, &req);
+            run_universal_edit(&ctx, &job_dir, &req, style).await
+        }
         _ => run_external_or_storyboard_skill(&ctx, &job_dir, &skill, &req, llm_plan).await,
     };
 
@@ -308,6 +320,11 @@ async fn run_reel_recreate(
         .map(|fname| format!("/api/jobs/{}/keyframes/{}", ctx.job_id, fname))
         .collect();
 
+    let motion_sheet_url = kf_dir
+        .join("motion_sheet.jpg")
+        .exists()
+        .then(|| format!("/api/jobs/{}/keyframes/motion_sheet.jpg", ctx.job_id));
+
     let summary = serde_json::json!({
         "bpm": audio_analysis.bpm,
         "shots": shots.len(),
@@ -318,6 +335,7 @@ async fn run_reel_recreate(
         "fps": timeline.fps,
         "director_used": director_used,
         "director_notes": director_plan.as_ref().and_then(|d| d.director_notes.clone()),
+        "motion_sheet": motion_sheet_url,
         "keyframes": keyframe_urls,
     });
 
@@ -707,6 +725,24 @@ async fn run_niche_edit_pipeline(
         Ok(Some(_)) => Some(format!("/api/jobs/{}/keyframes/contact_sheet.jpg", ctx.job_id)),
         _ => None,
     };
+    let motion_sheet_path = kf_dir.join("motion_sheet.jpg");
+    let motion_sheet_url = match subtitles::generate_motion_filmstrip(
+        &sheet.candidates,
+        &video_probes,
+        &motion_sheet_path,
+    )
+    .await
+    {
+        Ok(Some(_)) => Some(format!("/api/jobs/{}/keyframes/motion_sheet.jpg", ctx.job_id)),
+        _ => None,
+    };
+    let mut sheet_images: Vec<String> = Vec::new();
+    if contact_sheet_url.is_some() {
+        sheet_images.push(contact_sheet_path.to_string_lossy().to_string());
+    }
+    if motion_sheet_url.is_some() {
+        sheet_images.push(motion_sheet_path.to_string_lossy().to_string());
+    }
 
     let est_tokens = (compact_sheet.len() / 4).max(1);
     ctx.update_step(
@@ -755,6 +791,7 @@ async fn run_niche_edit_pipeline(
         style_preset,
         audio_analysis.bpm,
         default_target_sec,
+        &sheet_images,
         &ctx.config,
         &ctx.job_id,
         Some(&ctx.usage),
@@ -962,6 +999,7 @@ async fn run_niche_edit_pipeline(
         "title_matte": title_matte_text,
         "subtitle_hook": subtitle_hook,
         "contact_sheet": contact_sheet_url,
+        "motion_sheet": motion_sheet_url,
         "keyframes": keyframe_urls,
     });
 
@@ -1408,5 +1446,574 @@ pub async fn write_all_exports(
         captions_srt: srt_opt,
         timeline_json: Some(downloader::strip_win_prefix(&json_path)),
         preview_video: preview_video.map(downloader::strip_win_prefix),
+        final_video: None,
     })
+}
+
+// =====================================================================================
+// Universal seamless edit pipeline (any footage x any style)
+// =====================================================================================
+
+fn resolve_edit_style(pipeline: &str, req: &ChatRunRequest) -> &'static edit_planner::EditStyle {
+    if let Some(s) = req.options.get("style").and_then(|v| v.as_str()) {
+        return edit_planner::style_by_id(s);
+    }
+    if let Some(s) = pipeline.strip_prefix("edit:") {
+        return edit_planner::style_by_id(s);
+    }
+    edit_planner::style_by_id(edit_planner::infer_style(&req.message).unwrap_or("velocity"))
+}
+
+fn opt_str<'a>(req: &'a ChatRunRequest, key: &str) -> Option<&'a str> {
+    req.options.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+}
+
+async fn download_music(url: &str, out_dir: &Path) -> Result<PathBuf> {
+    tokio::fs::create_dir_all(out_dir).await?;
+    let template = out_dir.join("music.%(ext)s");
+    let output = Command::new("yt-dlp")
+        .args(["--no-playlist", "-x", "--audio-format", "m4a", "-o"])
+        .arg(&template)
+        .arg(url)
+        .output()
+        .await
+        .context("Failed to spawn yt-dlp for music")?;
+    if !output.status.success() {
+        bail!("yt-dlp (music) failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    let mut entries = tokio::fs::read_dir(out_dir).await?;
+    while let Some(e) = entries.next_entry().await? {
+        let p = e.path();
+        if p.file_stem().map(|s| s == "music").unwrap_or(false) {
+            return Ok(p);
+        }
+    }
+    bail!("music download produced no file")
+}
+
+async fn run_universal_edit(
+    ctx: &SkillRunContext,
+    job_dir: &Path,
+    req: &ChatRunRequest,
+    style: &'static edit_planner::EditStyle,
+) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
+    tokio::fs::create_dir_all(job_dir).await?;
+
+    // ---- 1. ingest ---------------------------------------------------------------
+    ctx.update_step("ingest", StepStatus::Working, 20, Some(format!("{} edit · loading media", style.label))).await;
+    let mut video_probes: Vec<VideoProbe> = Vec::new();
+    let mut music_probe: Option<VideoProbe> = None;
+    let mut subtitle_paths: Vec<PathBuf> = Vec::new();
+    for f in &req.local_files {
+        let p = PathBuf::from(f);
+        if !p.exists() {
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if matches!(ext.as_str(), "srt" | "vtt" | "lrc") {
+            subtitle_paths.push(p);
+            continue;
+        }
+        if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+            video_probes.push(VideoProbe {
+                path: downloader::strip_win_prefix(&p),
+                filename: p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+                width: 1080,
+                height: 1920,
+                fps: 0.0,
+                duration_sec: 0.0,
+                has_audio: false,
+                sample_rate: 0,
+                audio_channels: 0,
+                codec: ext.clone(),
+            });
+            continue;
+        }
+        if let Ok(pr) = downloader::probe_media(&p).await {
+            if matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac" | "opus") || pr.width == 0 {
+                music_probe = Some(pr);
+            } else {
+                for suffix in ["en.srt", "srt", "en.vtt", "vtt"] {
+                    let cand = p.with_extension(suffix);
+                    if cand.exists() && !subtitle_paths.contains(&cand) {
+                        subtitle_paths.push(cand);
+                    }
+                }
+                video_probes.push(pr);
+            }
+        }
+    }
+    if let Some(mu) = opt_str(req, "music_url") {
+        ctx.update_step("ingest", StepStatus::Working, 45, Some("Downloading music".into())).await;
+        let mp = download_music(mu, &job_dir.join("music")).await?;
+        music_probe = Some(downloader::probe_media(&mp).await?);
+    }
+    let footage_urls: Vec<String> = if req.media_urls.is_empty() {
+        extract_first_url(&req.message).into_iter().collect()
+    } else {
+        req.media_urls.clone()
+    };
+    for (i, u) in footage_urls.iter().enumerate().take(4) {
+        if Some(u.as_str()) == opt_str(req, "music_url") {
+            continue;
+        }
+        ctx.update_step("ingest", StepStatus::Working, 55, Some(format!("Downloading {}", u))).await;
+        let dl = downloader::download_url(u, &job_dir.join(format!("download_{}", i))).await?;
+        video_probes.push(downloader::probe_media(&dl).await?);
+    }
+    if video_probes.is_empty() {
+        bail!("Attach clips (or send them from MovieBox / paste a link) to build a {} edit.", style.label);
+    }
+    let mut sub_lines: Vec<subtitles::TimedLine> = Vec::new();
+    for sp in &subtitle_paths {
+        if let Ok(lines) = subtitles::parse_subtitles_file(sp) {
+            sub_lines.extend(lines);
+        }
+    }
+    let hook_quotes = subtitles::extract_hook_quotes(&sub_lines, 6);
+    ctx.update_step(
+        "ingest",
+        StepStatus::Done,
+        100,
+        Some(format!(
+            "{} clip(s){}{}",
+            video_probes.len(),
+            if music_probe.is_some() { " · music" } else { "" },
+            if sub_lines.is_empty() { String::new() } else { format!(" · {} sub lines", sub_lines.len()) }
+        )),
+    )
+    .await;
+
+    // ---- 2. mine -------------------------------------------------------------------
+    ctx.update_step("mine", StepStatus::Working, 35, Some("Scanning every frame for hero moments".into())).await;
+    let real_videos: Vec<VideoProbe> = video_probes.iter().filter(|p| p.duration_sec > 0.05).cloned().collect();
+    let sheet = if real_videos.is_empty() {
+        clip_miner::ClipSheet { total_source_sec: 0.0, source_count: 0, candidates: vec![] }
+    } else {
+        let mut sh = clip_miner::mine_hero_clips(&real_videos, 24).await?;
+        // candidate asset indices refer to real_videos; remap into video_probes
+        for c in &mut sh.candidates {
+            let path = &real_videos[c.asset_index].path;
+            c.asset_index = video_probes.iter().position(|p| &p.path == path).unwrap_or(0);
+        }
+        sh
+    };
+    let kf_dir = job_dir.join("keyframes");
+    tokio::fs::create_dir_all(&kf_dir).await?;
+    let contact_sheet_path = kf_dir.join("contact_sheet.jpg");
+    let contact_sheet_url = match subtitles::generate_contact_sheet(&sheet.candidates, &video_probes, &contact_sheet_path).await {
+        Ok(Some(_)) => Some(format!("/api/jobs/{}/keyframes/contact_sheet.jpg", ctx.job_id)),
+        _ => None,
+    };
+    let motion_sheet_path = kf_dir.join("motion_sheet.jpg");
+    let motion_sheet_url = match subtitles::generate_motion_filmstrip(&sheet.candidates, &video_probes, &motion_sheet_path).await {
+        Ok(Some(_)) => Some(format!("/api/jobs/{}/keyframes/motion_sheet.jpg", ctx.job_id)),
+        _ => None,
+    };
+    let mut sheet_images: Vec<String> = Vec::new();
+    if contact_sheet_url.is_some() {
+        sheet_images.push(contact_sheet_path.to_string_lossy().to_string());
+    }
+    if motion_sheet_url.is_some() {
+        sheet_images.push(motion_sheet_path.to_string_lossy().to_string());
+    }
+    let mut compact = clip_miner::compact_shot_sheet_prompt(&sheet);
+    let aligned = subtitles::align_subtitles_to_candidates(&sheet.candidates, &sub_lines);
+    let quotes: Vec<String> = aligned
+        .iter()
+        .enumerate()
+        .filter_map(|(i, q)| q.as_ref().map(|t| format!("#{:02}: \"{}\"", i, t)))
+        .take(10)
+        .collect();
+    if !quotes.is_empty() {
+        compact.push_str("\nDIALOGUE HOOKS:\n");
+        compact.push_str(&quotes.join("\n"));
+    }
+    ctx.update_step(
+        "mine",
+        StepStatus::Done,
+        100,
+        Some(format!("{} hero moments from {:.0}s of footage", sheet.candidates.len(), sheet.total_source_sec)),
+    )
+    .await;
+
+    // ---- 3. beats & drop -----------------------------------------------------------
+    ctx.update_step("beats", StepStatus::Working, 40, Some("Analyzing music: BPM, beat grid, drop".into())).await;
+    let music_mode = opt_str(req, "music_mode").unwrap_or("auto");
+    let mut builtin_beat_info: Option<(f64, f64)> = None;
+    let bed = if music_probe.is_some() {
+        music_probe.clone()
+    } else if music_mode == "original" {
+        video_probes
+            .iter()
+            .filter(|p| p.has_audio && p.duration_sec > 4.0)
+            .max_by(|a, b| a.duration_sec.total_cmp(&b.duration_sec))
+            .cloned()
+    } else if let Some((beat_path, beat_bpm, beat_drop)) = sfx::ensure_beat_bed_for_style(&ctx.project_root, style.id) {
+        builtin_beat_info = Some((beat_bpm, beat_drop));
+        downloader::probe_media(Path::new(&beat_path)).await.ok()
+    } else {
+        video_probes
+            .iter()
+            .filter(|p| p.has_audio && p.duration_sec > 4.0)
+            .max_by(|a, b| a.duration_sec.total_cmp(&b.duration_sec))
+            .cloned()
+    };
+    let (analysis, drop_song) = match &bed {
+        Some(b) => {
+            let path = PathBuf::from(&b.path);
+            let mut an = audio::analyze_audio(&path, b.duration_sec).await?;
+            let detected_drop = match audio::energy_envelopes(&path).await {
+                Ok((full, bass)) => audio::detect_drop_sec(&full, &bass, &an.beats_sec, 2.5),
+                Err(_) => None,
+            };
+            if let Some((beat_bpm, beat_drop)) = builtin_beat_info {
+                // Anchor to verified real-song catalog BPM & drop when song analysis half/double-times
+                if (an.bpm / beat_bpm - 1.0).abs() > 0.35 && (an.bpm / (beat_bpm * 2.0) - 1.0).abs() > 0.15 {
+                    an.bpm = beat_bpm;
+                }
+                (an, Some(beat_drop))
+            } else {
+                (an, detected_drop)
+            }
+        }
+        None => (
+            crate::models::AudioAnalysis {
+                bpm: 120.0,
+                beats_sec: (1..240).map(|i| i as f64 * 0.5).collect(),
+                strong_onsets_sec: vec![],
+                speech_segments: vec![],
+                silence_segments: vec![],
+                duration_sec: 120.0,
+            },
+            None,
+        ),
+    };
+    ctx.update_step(
+        "beats",
+        StepStatus::Done,
+        100,
+        Some(format!(
+            "{:.0} BPM{}",
+            analysis.bpm,
+            drop_song.map(|d| format!(" · drop at {:.1}s in the track", d)).unwrap_or_default()
+        )),
+    )
+    .await;
+
+    // ---- 4. director ---------------------------------------------------------------
+    ctx.update_step("curate", StepStatus::Working, 50, Some("Choosing shot order".into())).await;
+    let target_opt = req.options.get("duration_sec").and_then(|v| v.as_f64());
+    let curated = if sheet.candidates.is_empty() {
+        None
+    } else {
+        crate::agent::runtime::curate_clip_sheet(
+            req,
+            &compact,
+            &format!("{} ({})", style.id, style.tagline),
+            analysis.bpm,
+            target_opt.unwrap_or(style.target_sec),
+            &sheet_images,
+            &ctx.config,
+            &ctx.job_id,
+            Some(&ctx.usage),
+        )
+        .await
+    };
+    ctx.update_step(
+        "curate",
+        StepStatus::Done,
+        100,
+        Some(if curated.is_some() { "AI director picked the order".into() } else { "Ranked by drama & motion".into() }),
+    )
+    .await;
+
+    // ---- 5. plan -------------------------------------------------------------------
+    ctx.update_step("assemble", StepStatus::Working, 60, Some("Cutting on the beat & designing transitions".into())).await;
+    let target = target_opt
+        .or_else(|| curated.as_ref().and_then(|c| c.target_duration_sec))
+        .unwrap_or(style.target_sec)
+        .clamp(6.0, 60.0);
+    let offset = bed
+        .as_ref()
+        .map(|b| edit_planner::choose_music_offset(b.duration_sec, drop_song, target, style.drop_ratio))
+        .unwrap_or(0.0);
+    let sfx_bank = sfx::ensure_sfx_bank(&ctx.project_root);
+    let seq_name = curated
+        .as_ref()
+        .and_then(|c| c.sequence_name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| format!("CutCraft_{}_Edit", style.label.split_whitespace().next().unwrap_or("Seamless")));
+    let dialogue_hook = req
+        .options
+        .get("dialogue_hook")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| {
+            music_mode == "dialogue_drop"
+                || (!sub_lines.is_empty() && matches!(style.id, "cinematic" | "dark_psych" | "story"))
+        });
+    let framing_override = opt_str(req, "framing");
+    let animation_level = opt_str(req, "animation_level");
+    let caption_anim = opt_str(req, "caption_anim");
+    let curated_top = curated.as_ref().and_then(|c| c.top_title.as_deref());
+    let curated_bot = curated.as_ref().and_then(|c| c.bottom_tag.as_deref());
+    let top_title = opt_str(req, "top_title").or(curated_top);
+    let bottom_tag = opt_str(req, "bottom_tag").or(curated_bot);
+    let mut timeline = edit_planner::plan_edit(edit_planner::PlanInputs {
+        sheet: &sheet,
+        probes: &video_probes,
+        music: bed.as_ref().map(|b| edit_planner::MusicBed { probe: b, offset_sec: offset, drop_song_sec: drop_song }),
+        analysis: &analysis,
+        style,
+        selected: curated.as_ref().map(|c| c.selected_indices.as_slice()),
+        target_sec: target,
+        sfx: &sfx_bank,
+        name: seq_name,
+        dialogue_hook,
+        framing_override,
+        animation_level,
+        top_title,
+        bottom_tag,
+        caption_anim,
+    });
+    if let Some(bw) = req.options.get("bw_post_drop").and_then(|v| v.as_bool()) {
+        if let Some(fx_obj) = timeline.metadata.get_mut("fx").and_then(|v| v.as_object_mut()) {
+            fx_obj.insert("bw_post_drop".to_string(), serde_json::json!(bw));
+        }
+    }
+
+    // Captions: explicit option > director hooks > subtitle hook quotes
+    let captions_mode = opt_str(req, "captions_mode").unwrap_or("auto");
+    let mut caption_lines: Vec<String> = opt_str(req, "captions")
+        .map(|s| s.split('|').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
+    if caption_lines.is_empty() {
+        if let Some(c) = &curated {
+            caption_lines = c.hook_captions.clone();
+        }
+    }
+    if caption_lines.is_empty() && matches!(style.id, "story" | "dark_psych" | "aesthetic" | "cinematic" | "velocity" | "anime" | "hype" | "meme") {
+        caption_lines = hook_quotes.iter().take(6).map(|q| q.text.clone()).collect();
+    } else if caption_lines.is_empty() && !matches!(style.id, "horror") {
+        caption_lines = hook_quotes.iter().take(2).map(|q| q.text.clone()).collect();
+    }
+    if captions_mode == "hook_only" && opt_str(req, "captions").is_none() && caption_lines.len() > 1 {
+        caption_lines.truncate(1);
+    }
+    if !caption_lines.is_empty()
+        && captions_mode != "none"
+        && req.options.get("captions_off").and_then(|v| v.as_bool()) != Some(true)
+    {
+        let drop = timeline.metadata["fx"]["drop_sec"].as_f64().unwrap_or(timeline.duration_sec * 0.3);
+        let max_words_per_pop = if matches!(style.id, "velocity" | "anime" | "hype" | "meme" | "story") {
+            2usize
+        } else {
+            4usize
+        };
+        let mut raw_slots: Vec<(f64, f64, String)> = Vec::new();
+        let hook_end = drop.min(3.0).max(1.2).min(timeline.duration_sec);
+        raw_slots.push((0.20, hook_end - 0.05, caption_lines[0].clone()));
+        let rest = &caption_lines[1..];
+        if !rest.is_empty() {
+            let span = (timeline.duration_sec - drop - 0.45).max(1.0);
+            let each = (span / rest.len() as f64).min(2.6);
+            for (i, line) in rest.iter().enumerate() {
+                let st = drop + 0.12 + i as f64 * each;
+                raw_slots.push((st, (st + each - 0.08).min(timeline.duration_sec - 0.15), line.clone()));
+            }
+        }
+        let mut cues: Vec<(f64, f64, String)> = Vec::new();
+        for (st, en, text) in raw_slots {
+            if en <= st + 0.06 {
+                continue;
+            }
+            if captions_mode == "kinetic" || (captions_mode == "auto" && matches!(style.id, "story" | "meme" | "velocity" | "anime" | "hype")) {
+                for ch in subtitles::chunk_caption_phrases(&text, st, en, max_words_per_pop) {
+                    cues.push((ch.start_sec, ch.end_sec, ch.text));
+                }
+            } else {
+                cues.push((st, en, text));
+            }
+        }
+        timeline.captions = cues
+            .into_iter()
+            .filter(|(s, e, _)| e > s)
+            .enumerate()
+            .map(|(i, (s, e, t))| CaptionCue {
+                index: i + 1,
+                start_sec: (s * 1000.0).round() / 1000.0,
+                end_sec: (e * 1000.0).round() / 1000.0,
+                text: t,
+                style: Some(style.id.to_string()),
+            })
+            .collect();
+    }
+
+    // keyframes for the monitor filmstrip
+    let mut keyframe_urls = Vec::new();
+    if let Some(v1) = timeline.video_tracks.first() {
+        for (idx, clip) in v1.clips.iter().take(14).enumerate() {
+            if let Some(asset) = timeline.assets.iter().find(|a| a.id == clip.asset_id) {
+                let mid = (clip.source_in_sec + clip.source_out_sec) * 0.5;
+                let kf_file = format!("shot_{:03}.jpg", idx);
+                let kf_path = kf_dir.join(&kf_file);
+                let ok = Command::new("ffmpeg")
+                    .args(["-y", "-v", "error", "-ss", &format!("{:.3}", mid), "-i", &asset.path, "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "5"])
+                    .arg(&kf_path)
+                    .output()
+                    .await
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if ok && kf_path.exists() {
+                    keyframe_urls.push(format!("/api/jobs/{}/keyframes/{}", ctx.job_id, kf_file));
+                }
+            }
+        }
+    }
+    let n_cuts = timeline.video_tracks.first().map(|t| t.clips.len()).unwrap_or(0);
+    ctx.update_step(
+        "assemble",
+        StepStatus::Done,
+        100,
+        Some(format!("{} shots · {:.1}s · drop @ {:.2}s", n_cuts, timeline.duration_sec, timeline.metadata["fx"]["drop_sec"].as_f64().unwrap_or(0.0))),
+    )
+    .await;
+
+    // ---- 6. render -----------------------------------------------------------------
+    let quality = opt_str(req, "quality").unwrap_or("preview").to_string();
+    ctx.update_step("render", StepStatus::Working, 1, Some(format!("Rendering {} ({})", style.label, quality))).await;
+    let rendered = render_seamless(ctx, job_dir, &timeline, &quality).await;
+    let render_err = rendered.as_ref().err().map(|e| e.to_string());
+    let rendered = rendered.ok();
+    let preview_for_ui = rendered.clone().unwrap_or_else(|| PathBuf::from(&video_probes[0].path));
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, style.legacy_preset, Some(&preview_for_ui)).await?;
+    ctx.update_step(
+        if rendered.is_some() { "render" } else { "render" },
+        if rendered.is_some() { StepStatus::Done } else { StepStatus::Failed },
+        100,
+        Some(match &render_err {
+            None => "MP4 + Premiere XML + AE JSX ready".into(),
+            Some(e) => format!("Render failed: {}", e.chars().take(160).collect::<String>()),
+        }),
+    )
+    .await;
+
+    let fx = &timeline.metadata["fx"];
+    let summary = serde_json::json!({
+        "style": style.id,
+        "style_label": style.label,
+        "bpm": analysis.bpm,
+        "drop_sec": fx["drop_sec"],
+        "transitions": fx["cuts"].as_array().map(|a| a.iter().filter_map(|c| c["transition"].as_str()).map(String::from).collect::<Vec<_>>()).unwrap_or_default(),
+        "shots": n_cuts,
+        "hero_candidates_mined": sheet.candidates.len(),
+        "overlays": fx["overlays"].as_array().map(|a| a.len()).unwrap_or(0),
+        "animation_level": fx["animation_level"],
+        "duration_sec": timeline.duration_sec,
+        "resolution": if quality == "final" { "1080x1920" } else { "720x1280" },
+        "fps": 60,
+        "director_used": curated.is_some(),
+        "director_notes": curated.as_ref().and_then(|c| c.director_notes.clone()),
+        "rendered_vfx_mp4": rendered.is_some(),
+        "render_error": render_err,
+        "quality": quality,
+        "contact_sheet": contact_sheet_url,
+        "motion_sheet": motion_sheet_url,
+        "keyframes": keyframe_urls,
+        "music": bed.as_ref().map(|b| b.filename.clone()),
+        "music_offset_sec": offset,
+    });
+    let msg = if rendered.is_some() {
+        format!(
+            "Your **{}** edit is ready — {} shots cut on a {:.0} BPM grid with the drop at {:.1}s, velocity-matched transitions and sound design. Watch it, download the MP4, or export to Premiere/After Effects.",
+            style.label, n_cuts, analysis.bpm, fx["drop_sec"].as_f64().unwrap_or(0.0)
+        )
+    } else {
+        format!(
+            "Built the **{}** timeline ({} shots) but the MP4 render failed — the Premiere XML / AE exports are ready. {}",
+            style.label,
+            n_cuts,
+            render_err.unwrap_or_default()
+        )
+    };
+    Ok((timeline, exports, summary, msg))
+}
+
+/// Runs `scripts/seamless_engine.py`, streaming its PROGRESS lines into the render step.
+pub async fn render_seamless(ctx: &SkillRunContext, job_dir: &Path, timeline: &TimelineIR, quality: &str) -> Result<PathBuf> {
+    let (w, h) = if quality == "final" { (1080, 1920) } else { (720, 1280) };
+    let spec = serde_json::json!({
+        "timeline": timeline,
+        "fx": timeline.metadata.get("fx").cloned().unwrap_or_default(),
+        "quality": quality,
+        "width": w,
+        "height": h,
+        "fps": 60,
+    });
+    let spec_path = job_dir.join("seamless_spec.json");
+    tokio::fs::write(&spec_path, serde_json::to_string_pretty(&spec)?).await?;
+    let suffix = if quality == "final" { "1080p" } else { "preview" };
+    let out = run_seamless_engine(&ctx.project_root, &spec_path, job_dir, &timeline.name, suffix, |pct| {
+        let pct = pct.clamp(1, 99) as u8;
+        async move { ctx.update_step("render", StepStatus::Working, pct, Some(format!("Rendering frames · {}%", pct))).await }
+    })
+    .await?;
+    Ok(out)
+}
+
+pub async fn run_seamless_engine<F, Fut>(
+    project_root: &Path,
+    spec_path: &Path,
+    job_dir: &Path,
+    name: &str,
+    suffix: &str,
+    mut on_progress: F,
+) -> Result<PathBuf>
+where
+    F: FnMut(i64) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use tokio::io::AsyncBufReadExt;
+    let script = project_root.join("backend").join("scripts").join("seamless_engine.py");
+    if !script.exists() {
+        bail!("seamless_engine.py not found");
+    }
+    let exp_dir = job_dir.join("exports");
+    tokio::fs::create_dir_all(&exp_dir).await?;
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let out = exp_dir.join(format!("{}_{}.mp4", safe, suffix));
+    let mut child = Command::new("python")
+        .arg(&script)
+        .arg(spec_path)
+        .arg(&out)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("spawn python seamless_engine")?;
+    let stdout = child.stdout.take().context("no stdout")?;
+    let mut stderr = child.stderr.take().context("no stderr")?;
+    let err_task = tokio::spawn(async move {
+        let mut s = String::new();
+        let _ = tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut s).await;
+        s
+    });
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    let mut last = -1i64;
+    while let Ok(Some(line)) = lines.next_line().await {
+        if let Some(v) = line.strip_prefix("PROGRESS ") {
+            if let Ok(p) = v.trim().parse::<i64>() {
+                if p >= last + 3 || p >= 99 {
+                    last = p;
+                    on_progress(p).await;
+                }
+            }
+        }
+    }
+    let status = child.wait().await?;
+    let err = err_task.await.unwrap_or_default();
+    if !status.success() || !out.exists() {
+        bail!("{}", err.trim().lines().rev().take(4).collect::<Vec<_>>().join(" | "));
+    }
+    tracing::info!("{}", err.trim());
+    Ok(out)
 }

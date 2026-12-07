@@ -10,12 +10,15 @@ import {
   Send,
   Download,
   Upload,
+  Clapperboard,
   Film,
   Scissors,
   Layers,
 } from 'lucide-react';
 import { api, formatTimecode } from '../api';
-import type { JobState } from '../types';
+import type { EditBlueprint, EditStyle, JobState } from '../types';
+import { FALLBACK_STYLES, StyleGallery } from './StyleGallery';
+import { BlueprintCard, DraftStylePreview } from './BlueprintCard';
 
 interface ProgramMonitorProps {
   activeJob: JobState | null;
@@ -23,6 +26,18 @@ interface ProgramMonitorProps {
   onSeek: (sec: number) => void;
   onQuickStart: (slash: string, text: string) => void;
   onTriggerUpload: () => void;
+  onOpenMovieBox: () => void;
+  styles: EditStyle[];
+  selectedStyle: string | null;
+  onSelectStyle: (id: string | null) => void;
+  attachedCount: number;
+  renderingFinal: boolean;
+  onRenderFinal: (jobId: string) => void;
+  onNewEdit: () => void;
+  musicUrl: string;
+  durationSec: number | null;
+  captionsText: string;
+  latestBlueprint?: EditBlueprint | null;
 }
 
 export function ProgramMonitor({
@@ -31,11 +46,25 @@ export function ProgramMonitor({
   onSeek,
   onQuickStart,
   onTriggerUpload,
+  onOpenMovieBox,
+  styles,
+  selectedStyle,
+  onSelectStyle,
+  attachedCount,
+  renderingFinal,
+  onRenderFinal,
+  onNewEdit,
+  musicUrl,
+  durationSec,
+  captionsText,
+  latestBlueprint,
 }: ProgramMonitorProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [sendingPremiere, setSendingPremiere] = useState(false);
   const [exportToast, setExportToast] = useState<string | null>(null);
+  const styleList = styles.length ? styles : FALLBACK_STYLES;
+  const activeStyleObj = selectedStyle ? styleList.find((s) => s.id === selectedStyle) ?? null : null;
 
   const tl = activeJob?.timeline ?? null;
   const duration = tl?.duration_sec ?? 0;
@@ -47,6 +76,10 @@ export function ProgramMonitor({
   const keyframes = Array.isArray(activeJob?.analysis_summary?.keyframes)
     ? (activeJob?.analysis_summary?.keyframes as string[])
     : [];
+  const motionSheetUrl =
+    typeof activeJob?.analysis_summary?.motion_sheet === 'string'
+      ? activeJob.analysis_summary.motion_sheet
+      : null;
 
   // Sync external timeline scrub into HTML5 video element
   useEffect(() => {
@@ -119,85 +152,77 @@ export function ProgramMonitor({
       {/* Main Monitor Viewport */}
       <div className="flex-1 min-h-0 relative flex flex-col items-center justify-center p-4 overflow-hidden monitor-grid">
         {!activeJob ? (
-          /* Clean Calibrated Standby Frame (No SaaS/blog hero!) */
-          <div className="w-full max-w-xl flex flex-col items-center gap-5">
-            <div className="w-full aspect-[16/9] max-h-[260px] bg-[#141517] border border-[#2B2E33] relative flex flex-col items-center justify-center p-6">
-              {/* Broadcast title-safe corner ticks */}
-              <div className="absolute top-3 left-3 w-3 h-3 border-t border-l border-[#3A3E45]" />
-              <div className="absolute top-3 right-3 w-3 h-3 border-t border-r border-[#3A3E45]" />
-              <div className="absolute bottom-3 left-3 w-3 h-3 border-b border-l border-[#3A3E45]" />
-              <div className="absolute bottom-3 right-3 w-3 h-3 border-b border-r border-[#3A3E45]" />
-
-              <p className="text-sm font-medium text-[#E8E6E1] mb-1">
-                No sequence loaded
+          <div className="w-full max-w-[660px] flex flex-col gap-5 cc-fade-in overflow-y-auto max-h-full py-2">
+            <div>
+              <p className="text-[10.5px] uppercase tracking-[0.2em] text-[#f0a81c] mb-2 font-medium">
+                Setup less · Create more
               </p>
-              <p className="text-xs text-[#93979F] text-center max-w-sm mb-4">
-                Paste an Instagram, TikTok, or YouTube URL in the Director panel, or import local footage to compile a Premiere Pro timeline.
+              <h1 className="cc-hero-title text-[34px] leading-[1.04]">What are we making today?</h1>
+              <p className="text-[13px] text-[#a2a5ad] mt-2 max-w-[520px] leading-relaxed">
+                Pull scenes straight from MovieBox, drop your own clips, or paste a link. Pick a style and CutCraft cuts it
+                on the beat with motion-blurred, velocity-matched transitions that just flow.
               </p>
-              <button
-                onClick={onTriggerUpload}
-                className="h-8 px-3.5 rounded-[3px] bg-[#22252A] hover:bg-[#2C3037] border border-[#3A3E45] text-xs text-[#E8E6E1] flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#E5A00D]" />
-                <span>Import source clips</span>
-              </button>
             </div>
 
-            {/* Hardware-flat workflow presets */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
-              <button
-                onClick={() =>
-                  onQuickStart(
-                    '/movie-edit',
-                    'Build a viral 9:16 Lanterns / cinema hype edit with Bezier speed ramps and beat-drop flashes from my footage: '
-                  )
-                }
-                className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <Film className="w-3.5 h-3.5 text-[#E5A00D]" />
-                  <span className="font-mono text-[10px] text-[#93979F]">/movie-edit</span>
-                </div>
-                <p className="text-xs font-medium text-[#E8E6E1]">Movie / Lanterns edit</p>
-              </button>
+            <StyleGallery styles={styles} selected={selectedStyle} onSelect={onSelectStyle} />
 
-              <button
-                onClick={() =>
-                  onQuickStart(
-                    '/horror-edit',
-                    'Cut a tense dark horror edit with dread buildup, sting hits, shake, and cold contrast: '
-                  )
-                }
-                className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <Scissors className="w-3.5 h-3.5 text-[#93979F]" />
-                  <span className="font-mono text-[10px] text-[#93979F]">/horror-edit</span>
-                </div>
-                <p className="text-xs font-medium text-[#E8E6E1]">Horror cinema edit</p>
-              </button>
+            {activeStyleObj ? (
+              <DraftStylePreview
+                style={activeStyleObj}
+                musicUrl={musicUrl}
+                durationSec={durationSec}
+                captionsText={captionsText}
+              />
+            ) : latestBlueprint ? (
+              <BlueprintCard blueprint={latestBlueprint} />
+            ) : null}
 
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={() =>
-                  onQuickStart(
-                    '/dark-psychology',
-                    'Assemble a dark psychology short with 1.8s visual resets, slow creeping zooms, and punchy hook captions: '
-                  )
-                }
-                className="text-left px-3 py-2.5 bg-[#181A1D] hover:bg-[#202328] border border-[#2B2E33] hover:border-[#3A3E45] rounded-[3px] cursor-pointer transition-colors"
+                onClick={onTriggerUpload}
+                className="h-9 px-4 rounded-lg bg-[#f0a81c] hover:bg-[#ffc04d] text-[#141517] text-[12.5px] font-semibold flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <div className="flex items-center justify-between mb-1">
-                  <Layers className="w-3.5 h-3.5 text-[#93979F]" />
-                  <span className="font-mono text-[10px] text-[#93979F]">/dark-psychology</span>
-                </div>
-                <p className="text-xs font-medium text-[#E8E6E1]">Dark psychology short</p>
+                <Upload className="w-4 h-4" />
+                <span>Import clips</span>
               </button>
+              <button
+                onClick={onOpenMovieBox}
+                className="h-9 px-4 rounded-lg border border-[#3a3d44] hover:border-[#f0a81c]/70 bg-[#1a1b1f] hover:bg-[#f0a81c]/[0.08] text-[#ecebe7] text-[12.5px] font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <Clapperboard className="w-4 h-4 text-[#f0a81c]" />
+                <span>Browse MovieBox</span>
+              </button>
+              <span className="text-[11.5px] text-[#8d9099]">
+                {attachedCount > 0
+                  ? `${attachedCount} clip${attachedCount > 1 ? 's' : ''} ready — hit Edit in the Director panel →`
+                  : 'grab highlights from any movie or episode'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { slash: '/reel-recreate', label: 'Recreate a reel', icon: Film, text: 'Recreate the vibe of this reel: ' },
+                { slash: '/smart-clean', label: 'Clean dead air', icon: Scissors, text: 'Remove silences and add punch-in jump cuts' },
+                { slash: '/horror-edit', label: 'Horror edit (legacy)', icon: Layers, text: 'Cut a tense dark horror edit with dread buildup and stings: ' },
+              ].map((q) => (
+                <button
+                  key={q.slash}
+                  onClick={() => onQuickStart(q.slash, q.text)}
+                  className="text-left px-3 py-2 rounded-lg border border-[#24262b] hover:border-[#3a3d44] bg-[#131417] hover:bg-[#18191d] cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center justify-between">
+                    <q.icon className="w-3.5 h-3.5 text-[#8d9099]" />
+                    <span className="font-mono text-[9.5px] text-[#6b6f78]">{q.slash}</span>
+                  </div>
+                  <p className="text-[11.5px] font-medium text-[#d6d4cf] mt-1">{q.label}</p>
+                </button>
+              ))}
             </div>
           </div>
         ) : isRunning ? (
           /* Live Rust + AI Pipeline Execution Readout */
-          <div className="w-full max-w-2xl bg-[#181A1D] border border-[#2B2E33] rounded-[3px] p-4">
-            <div className="flex items-center justify-between mb-3">
+          <div className="w-full max-w-2xl cc-surface rounded-2xl p-5 cc-fade-in">
+            <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <Loader2 className="w-4 h-4 text-[#E5A00D] animate-spin" />
                 <span className="text-sm font-medium text-[#E8E6E1]">
@@ -205,15 +230,29 @@ export function ProgramMonitor({
                 </span>
               </div>
               <span className="font-mono text-xs text-[#93979F] tabular-nums">
-                {doneSteps}/{totalSteps} steps · {activeJob.elapsed_sec.toFixed(1)}s
+                {doneSteps}/{totalSteps} steps · {totalSteps - doneSteps} left · {activeJob.elapsed_sec.toFixed(1)}s
               </span>
+            </div>
+            <div className="h-1.5 rounded-full bg-[#24262b] overflow-hidden mb-4">
+              <div
+                className="h-full cc-progress rounded-full"
+                style={{
+                  width: `${Math.max(
+                    3,
+                    activeJob.steps.reduce(
+                      (acc, st) => acc + (st.status === 'done' || st.status === 'skipped' ? 100 : st.status === 'working' ? st.progress_pct : 0),
+                      0
+                    ) / Math.max(1, totalSteps)
+                  )}%`,
+                }}
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {activeJob.steps.map((st, idx) => (
                 <div
                   key={st.id}
-                  className={`px-2.5 py-2 rounded-[2px] border text-xs ${
+                  className={`px-2.5 py-2 rounded-lg border text-xs ${
                     st.status === 'working'
                       ? 'bg-[#E5A00D]/10 border-[#E5A00D]/50 text-[#E8E6E1]'
                       : st.status === 'done'
@@ -237,10 +276,21 @@ export function ProgramMonitor({
                   </div>
                   <p className="font-medium truncate">{st.label}</p>
                   {st.detail && (
-                    <p className="text-[10.5px] text-[#93979F] truncate mt-0.5">
+                    <p className="text-[10.5px] text-[#93979F] truncate mt-0.5" title={st.detail}>
                       {st.detail}
                     </p>
                   )}
+                  <div className="mt-1.5 h-[3px] rounded-full bg-[#24262b] overflow-hidden">
+                    {st.status === 'working' ? (
+                      st.progress_pct > 2 ? (
+                        <div className="h-full cc-progress" style={{ width: `${st.progress_pct}%` }} />
+                      ) : (
+                        <div className="h-full w-full cc-progress-indeterminate" />
+                      )
+                    ) : st.status === 'done' ? (
+                      <div className="h-full w-full bg-[#5dd39e]/70" />
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>
@@ -258,18 +308,31 @@ export function ProgramMonitor({
         ) : (
           /* Completed Sequence Program Monitor + Keyframe Filmstrip */
           <div className="w-full h-full flex flex-col items-center justify-center gap-2.5 min-h-0">
-            <div className="flex-1 min-h-0 w-full flex items-center justify-center">
+            <div className="flex-1 min-h-0 w-full flex items-center justify-center relative">
               {previewSrc ? (
-                <video
-                  ref={videoRef}
-                  src={previewSrc}
-                  playsInline
-                  onTimeUpdate={(e) => onSeek(e.currentTarget.currentTime)}
-                  onPlay={() => setPlaying(true)}
-                  onPause={() => setPlaying(false)}
-                  onClick={togglePlay}
-                  className="max-h-full max-w-full bg-black border border-[#2B2E33] cursor-pointer"
-                />
+                <div className="relative h-full max-h-full aspect-[9/16] flex items-center justify-center bg-black cc-phone overflow-hidden">
+                  <video
+                    ref={videoRef}
+                    src={previewSrc}
+                    poster={keyframes[0]}
+                    preload="auto"
+                    playsInline
+                    onTimeUpdate={(e) => onSeek(e.currentTarget.currentTime)}
+                    onPlay={() => setPlaying(true)}
+                    onPause={() => setPlaying(false)}
+                    onClick={togglePlay}
+                    className="w-full h-full object-contain bg-black cursor-pointer cc-fade-in"
+                  />
+                  {!playing && (
+                    <button
+                      onClick={togglePlay}
+                      title="Play edit preview"
+                      className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-black/55 hover:bg-[#f0a81c] text-white hover:text-[#141517] border border-white/20 backdrop-blur-sm flex items-center justify-center cursor-pointer transition-all"
+                    >
+                      <Play className="w-6 h-6 fill-current ml-0.5" />
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="h-full max-h-[240px] aspect-[9/16] bg-[#141517] border border-[#2B2E33] flex flex-col items-center justify-center p-4 text-center">
                   <span className="font-mono text-xs text-[#E5A00D] mb-1">
@@ -286,8 +349,20 @@ export function ProgramMonitor({
             </div>
 
             {/* Shot Keyframe Filmstrip */}
-            {keyframes.length > 0 && (
+            {(keyframes.length > 0 || motionSheetUrl) && (
               <div className="w-full max-w-3xl overflow-x-auto flex items-center gap-1.5 pb-0.5 shrink-0">
+                {motionSheetUrl && (
+                  <a
+                    href={motionSheetUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open 4×4 multi-frame motion sheet (consecutive frames in 1 image)"
+                    className="shrink-0 h-11 px-2 rounded-[3px] bg-[#181a20] border border-[#f0a81c]/45 hover:border-[#f0a81c] flex flex-col items-center justify-center text-[9px] font-mono text-[#ffd98a]"
+                  >
+                    <span>4×4</span>
+                    <span className="text-[#8d9099]">Motion</span>
+                  </a>
+                )}
                 {keyframes.map((url, idx) => {
                   const clip = tl?.video_tracks[0]?.clips[idx];
                   return (
@@ -364,18 +439,46 @@ export function ProgramMonitor({
               )}
               <span>Send to Premiere</span>
             </button>
+            <button
+              onClick={onNewEdit}
+              title="Start a new edit"
+              className="h-7 px-2.5 rounded-md hover:bg-[#2C3037] text-xs text-[#a2a5ad] hover:text-[#ecebe7] shrink-0 cursor-pointer"
+            >
+              New edit
+            </button>
 
             {activeJob.exports.preview_video && (
               <a
                 href={api.downloadUrl(activeJob.id, 'preview_video')}
-                download={`${activeJob.timeline?.name || 'cutcraft'}_2026_VFX.mp4`}
-                title="Download rendered 60fps 2026 VFX MP4"
-                className="h-7 px-2.5 rounded-[3px] bg-[#22252A] hover:bg-[#2C3037] border border-[#5DC284]/45 text-xs text-[#9AD4AF] flex items-center gap-1 shrink-0"
+                download={`${activeJob.timeline?.name || 'cutcraft'}.mp4`}
+                title="Download the rendered 60fps MP4"
+                className="h-7 px-2.5 rounded-md bg-[#22252A] hover:bg-[#2C3037] border border-[#5DC284]/45 text-xs text-[#9AD4AF] flex items-center gap-1 shrink-0"
               >
                 <Download className="w-3 h-3 text-[#5DC284]" />
-                <span>VFX .mp4</span>
+                <span>.mp4</span>
               </a>
             )}
+            {activeJob.exports.final_video ? (
+              <a
+                href={api.downloadUrl(activeJob.id, 'final_video')}
+                download
+                title="Download the full-quality 1080×1920 60fps render"
+                className="h-7 px-2.5 rounded-md bg-[#5dd39e]/15 hover:bg-[#5dd39e]/25 border border-[#5DC284]/60 text-xs text-[#bdf0d6] font-medium flex items-center gap-1 shrink-0"
+              >
+                <Download className="w-3 h-3" />
+                <span>1080p .mp4</span>
+              </a>
+            ) : activeJob.analysis_summary?.quality === 'preview' ? (
+              <button
+                onClick={() => onRenderFinal(activeJob.id)}
+                disabled={renderingFinal}
+                title="Re-render this edit at full 1080×1920 quality"
+                className="h-7 px-2.5 rounded-md bg-[#22252A] hover:bg-[#2C3037] border border-[#5DC284]/45 text-xs text-[#9AD4AF] flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                {renderingFinal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Film className="w-3 h-3" />}
+                <span>{renderingFinal ? 'Rendering 1080p…' : 'Render 1080p'}</span>
+              </button>
+            ) : null}
             {activeJob.exports.premiere_xml && (
               <a
                 href={api.downloadUrl(activeJob.id, 'premiere_xml')}

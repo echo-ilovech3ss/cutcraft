@@ -13,13 +13,31 @@ const BASS_DROP_DUR_SEC: f64 = 0.85;
 const RISER_DUR_SEC: f64 = 1.40;
 const HORROR_STING_DUR_SEC: f64 = 1.20;
 
-/// Paths to the local SFX bank assets (user-supplied or auto-synthesized WAVs).
+/// Paths to the local SFX bank assets (real studio/harvested WAVs in `assets/sfx/`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SfxBankPaths {
     pub whoosh: Option<String>,
     pub bass_drop: Option<String>,
     pub riser: Option<String>,
     pub horror_sting: Option<String>,
+    #[serde(default)]
+    pub whoosh_2: Option<String>,
+    #[serde(default)]
+    pub whoosh_3: Option<String>,
+    #[serde(default)]
+    pub whoosh_deep: Option<String>,
+    #[serde(default)]
+    pub punch: Option<String>,
+    #[serde(default)]
+    pub punch_2: Option<String>,
+    #[serde(default)]
+    pub sub_boom_ref: Option<String>,
+    #[serde(default)]
+    pub glitch: Option<String>,
+    #[serde(default)]
+    pub shutter: Option<String>,
+    #[serde(default)]
+    pub pop: Option<String>,
 }
 
 /// Logical SFX type used when planning automatic sound design cues.
@@ -94,14 +112,25 @@ pub struct PlannedSfxCue {
 }
 
 /// Ensures `project_root/assets/sfx/` contains usable 48kHz 16-bit stereo WAV SFX files.
-/// Preserves any user-supplied `.wav` files and synthesizes crisp starter SFX in pure Rust
-/// for any missing files (`whoosh.wav`, `bass_drop.wav`, `riser.wav`, `horror_sting.wav`).
+/// Preserves real studio / harvested `.wav` files on disk (`whoosh*.wav`, `bass_drop.wav`,
+/// `punch*.wav`, `glitch.wav`, `shutter.wav`, `pop.wav`, `sub_boom_ref.wav`, etc.) and only
+/// generates offline test fallbacks inside temp test dirs without assets.
 pub fn ensure_sfx_bank(project_root: &Path) -> SfxBankPaths {
     let sfx_dir = project_root.join("assets").join("sfx");
     if let Err(err) = fs::create_dir_all(&sfx_dir) {
         tracing::warn!("Failed to create SFX directory {:?}: {}", sfx_dir, err);
         return SfxBankPaths::default();
     }
+
+    let existing = |name: &str| -> Option<String> {
+        let p = sfx_dir.join(name);
+        if let Ok(meta) = fs::metadata(&p) {
+            if meta.is_file() && meta.len() > 44 {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+        None
+    };
 
     let whoosh = ensure_single_sfx(&sfx_dir, "whoosh.wav", synth_whoosh);
     let bass_drop = ensure_single_sfx(&sfx_dir, "bass_drop.wav", synth_bass_drop);
@@ -113,6 +142,15 @@ pub fn ensure_sfx_bank(project_root: &Path) -> SfxBankPaths {
         bass_drop,
         riser,
         horror_sting,
+        whoosh_2: existing("whoosh_2.wav"),
+        whoosh_3: existing("whoosh_3.wav"),
+        whoosh_deep: existing("whoosh_deep.wav"),
+        punch: existing("punch.wav"),
+        punch_2: existing("punch_2.wav"),
+        sub_boom_ref: existing("sub_boom_ref.wav"),
+        glitch: existing("glitch.wav"),
+        shutter: existing("shutter.wav"),
+        pop: existing("pop.wav"),
     }
 }
 
@@ -771,6 +809,197 @@ fn synth_horror_sting() -> Vec<(f32, f32)> {
         let sl = ((in_l + rev_l * 0.55) * tail * 1.15).tanh() * 0.84;
         let sr_sample = ((in_r + rev_r * 0.55) * tail * 1.15).tanh() * 0.84;
         out.push((sl as f32, sr_sample as f32));
+    }
+    out
+}
+
+/// Returns `(wav_path, bpm, drop_sec)` for the real music bed mapped to `style_id`.
+/// Prefers real harvested songs in `assets/beats/` with metadata in `assets/beats/catalog.json`.
+pub fn ensure_beat_bed_for_style(project_root: &Path, style_id: &str) -> Option<(String, f64, f64)> {
+    let beats_dir = project_root.join("assets").join("beats");
+    fs::create_dir_all(&beats_dir).ok()?;
+
+    let (kind, default_bpm, default_drop_beats): (&str, f64, usize) =
+        match style_id.trim().to_ascii_lowercase().as_str() {
+            "velocity" | "story" | "meme" | "phonk" => ("phonk_velocity", 123.0, 8),
+            "hype" | "sports" | "gym" => ("hype_phonk", 129.2, 9),
+            "anime" | "amv" => ("anime_overdrive", 103.4, 7),
+            "dark_psych" | "dark_psychology" | "sigma" => ("dark_psych", 136.0, 9),
+            "aesthetic" | "smooth" | "lofi" => ("lofi_aesthetic", 123.0, 8),
+            "horror" | "horror_edit" => ("horror_dread", 92.3, 6),
+            _ => ("cinema_epic", 143.6, 10),
+        };
+
+    // Look up verified real-song BPM & drop timestamp from `assets/beats/catalog.json` when present.
+    let mut bpm = default_bpm;
+    let mut drop_sec = ((default_drop_beats as f64 * (60.0 / default_bpm)) * 1000.0).round() / 1000.0;
+    let cat_path = beats_dir.join("catalog.json");
+    if let Ok(raw) = fs::read_to_string(&cat_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(entry) = val.get(kind) {
+                if let Some(cbpm) = entry.get("bpm").and_then(|v| v.as_f64()).filter(|&x| x > 40.0) {
+                    bpm = cbpm;
+                }
+                if let Some(cdrop) = entry.get("drop_sec").and_then(|v| v.as_f64()).filter(|&x| x > 0.5) {
+                    drop_sec = cdrop;
+                }
+            }
+        }
+    }
+
+    let file_path = beats_dir.join(format!("{}.wav", kind));
+    if let Ok(meta) = fs::metadata(&file_path) {
+        if meta.is_file() && meta.len() > 44_100 {
+            return Some((file_path.to_string_lossy().to_string(), bpm, drop_sec));
+        }
+    }
+
+    let fallback_kind = match kind {
+        "hype_phonk" | "anime_overdrive" => "phonk_velocity",
+        other => other,
+    };
+    let samples = synth_beat_bed(fallback_kind, bpm, default_drop_beats, 32.0);
+    if write_wav_stereo_16bit(&file_path, SFX_SAMPLE_RATE, &samples).is_ok() {
+        Some((file_path.to_string_lossy().to_string(), bpm, drop_sec))
+    } else {
+        None
+    }
+}
+
+fn synth_beat_bed(kind: &str, bpm: f64, drop_beats: usize, dur_sec: f64) -> Vec<(f32, f32)> {
+    let sr = SFX_SAMPLE_RATE as f64;
+    let n = (dur_sec * sr) as usize;
+    let beat_len = 60.0 / bpm;
+    let drop_t = drop_beats as f64 * beat_len;
+    let mut out = Vec::with_capacity(n);
+    let mut rng = XorShift64::new(match kind {
+        "phonk_velocity" => 0x5048_4F4E_4B31,
+        "dark_psych" => 0x4441_524B_5053,
+        "lofi_aesthetic" => 0x4C4F_4649_4145,
+        "horror_dread" => 0x484F_5252_4F52,
+        _ => 0x4349_4E45_4D41,
+    });
+    let mut pad_lp = SvfFilter::new();
+    let mut hat_hp = SvfFilter::new();
+
+    // Minor scale frequencies for moody hooks/cowbells/chords
+    let root = match kind {
+        "phonk_velocity" => 55.0,    // A1
+        "dark_psych" => 49.0,        // G1
+        "lofi_aesthetic" => 65.41,   // C2
+        "horror_dread" => 46.25,     // F#1
+        _ => 51.91,                  // G#1
+    };
+    let melody_ratios = [1.0, 1.1892, 1.3348, 1.4983, 1.1892, 1.0, 1.5874, 1.4983];
+
+    for i in 0..n {
+        let t = i as f64 / sr;
+        let beat_f = t / beat_len;
+        let beat_idx = beat_f.floor() as usize;
+        let beat_phase = beat_f.fract(); // 0..1 inside current beat
+        let sub_phase = (beat_f * 4.0).fract(); // 16th-note phase
+        let step16 = (beat_f * 4.0).floor() as usize;
+        let post_drop = t >= drop_t;
+
+        // Global fade-in / fade-out
+        let env_io = (t / 0.15).min(1.0) * ((dur_sec - t) / 0.4).clamp(0.0, 1.0);
+
+        // 1. Atmospheric minor drone / pad
+        let pad_raw = (2.0 * PI * root * 2.0 * t).sin() * 0.45
+            + (2.0 * PI * root * 2.3784 * t).sin() * 0.30
+            + (2.0 * PI * root * 2.9966 * t).sin() * 0.25;
+        let pad_cutoff = if post_drop {
+            match kind {
+                "lofi_aesthetic" => 1100.0,
+                "horror_dread" => 650.0,
+                _ => 1400.0,
+            }
+        } else {
+            340.0 + 500.0 * (t / drop_t.max(0.1)).powi(2)
+        };
+        let (pad_lpf, _) = pad_lp.process(pad_raw, pad_cutoff, 1.1, sr);
+        let pad_gain = if post_drop { 0.22 } else { 0.26 };
+
+        // 2. Kick + 808 sub-bass
+        let mut kick = 0.0;
+        let kick_hit = if !post_drop {
+            // Sparse tension pulse in pre-drop
+            beat_idx % 2 == 0 && kind != "lofi_aesthetic"
+        } else {
+            match kind {
+                "phonk_velocity" => beat_idx % 2 == 0 || (beat_idx % 4 == 3 && beat_phase > 0.5),
+                "hype_trap" => beat_idx % 2 == 0,
+                _ => beat_idx % 2 == 0,
+            }
+        };
+        if kick_hit || (post_drop && (t - drop_t) < beat_len) {
+            let kt = beat_phase * beat_len;
+            let f_sweep = 48.0 + 135.0 * (-kt * 28.0).exp();
+            let k_env = (-kt * if post_drop { 6.5 } else { 11.0 }).exp();
+            let k_raw = (2.0 * PI * f_sweep * kt).sin() * k_env;
+            kick = if post_drop && kind == "phonk_velocity" {
+                (k_raw * 2.2).tanh() * 0.52
+            } else {
+                k_raw * (if post_drop { 0.48 } else { 0.22 })
+            };
+        }
+
+        // 3. Snare / Clap on backbeats (2 & 4) post-drop
+        let mut snare = 0.0;
+        let nz = rng.next_bipolar();
+        if post_drop && beat_idx % 2 == 1 {
+            let st = beat_phase * beat_len;
+            let s_env = (-st * 16.0).exp();
+            let body = (2.0 * PI * 190.0 * st).sin() * (-st * 26.0).exp();
+            snare = (nz * 0.55 + body * 0.45) * s_env * if kind == "lofi_aesthetic" { 0.18 } else { 0.34 };
+        }
+
+        // 4. Crisp hi-hats (16ths post-drop, 8ths pre-drop riser tail)
+        let mut hat = 0.0;
+        let (lo_nz, _) = hat_hp.process(nz, 6500.0, 1.2, sr);
+        let hi_nz = nz - lo_nz;
+        if post_drop && (kind != "lofi_aesthetic" || step16 % 2 == 0) {
+            let ht = sub_phase * (beat_len * 0.25);
+            let h_amp = if step16 % 2 == 0 { 0.11 } else { 0.055 };
+            hat = hi_nz * (-ht * 48.0).exp() * h_amp;
+        } else if !post_drop && t > drop_t - 2.0 * beat_len {
+            // Snare/hat roll into drop
+            let ht = sub_phase * (beat_len * 0.25);
+            let ramp = ((t - (drop_t - 2.0 * beat_len)) / (2.0 * beat_len)).clamp(0.0, 1.0);
+            hat = hi_nz * (-ht * 35.0).exp() * 0.16 * ramp;
+        }
+
+        // 5. Style signature lead (Phonk Memphis cowbell / Dark Psych minor bell / Cinema braam)
+        let mut lead = 0.0;
+        if kind == "phonk_velocity" {
+            let note_idx = (step16 / 2) % melody_ratios.len();
+            let nt = (beat_f * 2.0).fract() * (beat_len * 0.5);
+            let freq = root * 8.0 * melody_ratios[note_idx];
+            let cowbell = (2.0 * PI * freq * nt).sin() * 0.6 + (2.0 * PI * freq * 1.48 * nt).sin() * 0.4;
+            let env = (-nt * 11.0).exp();
+            lead = (cowbell * 1.6).tanh() * env * if post_drop { 0.22 } else { 0.09 };
+        } else if kind == "dark_psych" || kind == "lofi_aesthetic" {
+            let note_idx = (beat_idx / 2) % melody_ratios.len();
+            let nt = ((beat_f * 0.5).fract()) * (beat_len * 2.0);
+            let freq = root * 4.0 * melody_ratios[note_idx];
+            let bell = (2.0 * PI * freq * nt).sin() * 0.7 + (2.0 * PI * freq * 2.0 * nt).sin() * 0.2;
+            lead = bell * (-nt * 3.5).exp() * if post_drop { 0.18 } else { 0.14 };
+        } else if kind == "cinema_epic" && post_drop && (beat_idx % 8 == 0 || beat_idx == drop_beats) {
+            let nt = (beat_f % 4.0) * beat_len;
+            let braam = (2.0 * PI * root * nt).sin() * 0.6 + (2.0 * PI * root * 1.5 * nt).sin() * 0.35;
+            lead = (braam * 1.8).tanh() * (-nt * 1.8).exp() * 0.25;
+        } else if kind == "horror_dread" {
+            // Dissonant tritone shimmer
+            let trit = (2.0 * PI * root * 2.828 * t).sin() * 0.5 + (2.0 * PI * root * 2.95 * t).sin() * 0.5;
+            lead = trit * if post_drop { 0.14 } else { 0.08 };
+        }
+
+        // Subtle stereo spread on hats & pad
+        let mono = pad_lpf * pad_gain + kick + snare + lead * 0.85;
+        let side = hat * 0.6 + lead * 0.15;
+        let l = ((mono + side) * env_io * 0.9).tanh() as f32;
+        let r = ((mono - side * 0.75) * env_io * 0.9).tanh() as f32;
+        out.push((l, r));
     }
     out
 }

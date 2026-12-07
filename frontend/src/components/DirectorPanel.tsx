@@ -8,9 +8,22 @@ import {
   MessageSquare,
   Sparkles,
   Loader2,
+  Music2,
+  Timer,
+  Type,
+  ChevronDown,
+  Download,
+  Film,
+  CheckCircle2,
+  Zap,
+  Plus,
 } from 'lucide-react';
-import { extractMediaUrls, formatTimecode } from '../api';
+import { api, extractMediaUrls, formatTimecode } from '../api';
+import { FALLBACK_STYLES, StyleGallery } from './StyleGallery';
+import { BlueprintCard, DraftStylePreview, QuestionCardGroup } from './BlueprintCard';
 import type {
+  DirectorThread,
+  EditStyle,
   JobState,
   SelectedTimelineItem,
   SkillManifest,
@@ -20,6 +33,7 @@ import type {
 interface DirectorPanelProps {
   skills: SkillManifest[];
   activeJob: JobState | null;
+  activeThread: DirectorThread | null;
   selectedItem: SelectedTimelineItem | null;
   selectedSkill: SkillManifest | null;
   message: string;
@@ -30,12 +44,50 @@ interface DirectorPanelProps {
   onSelectSkill: (s: SkillManifest | null) => void;
   onTriggerUpload: () => void;
   onRemoveFile: (path: string) => void;
-  onSubmit: () => void;
+  onSubmit: (opts?: { autoBuild?: boolean; overrideText?: string; answers?: Record<string, string[]> }) => void;
+  onNewThread: () => void;
+  styles: EditStyle[];
+  selectedStyle: string | null;
+  onSelectStyle: (id: string | null) => void;
+  musicUrl: string;
+  onMusicUrlChange: (v: string) => void;
+  durationSec: number | null;
+  onDurationChange: (v: number | null) => void;
+  captionsText: string;
+  onCaptionsChange: (v: string) => void;
+  renderingFinal: boolean;
+  onRenderFinal: (jobId: string) => void;
+}
+
+function RichText({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (p.startsWith('**') && p.endsWith('**')) {
+          return (
+            <strong key={i} className="font-semibold text-[#ffffff]">
+              {p.slice(2, -2)}
+            </strong>
+          );
+        }
+        if (p.startsWith('*') && p.endsWith('*')) {
+          return (
+            <em key={i} className="italic text-[#ffd98a]">
+              {p.slice(1, -1)}
+            </em>
+          );
+        }
+        return <span key={i}>{p}</span>;
+      })}
+    </>
+  );
 }
 
 export function DirectorPanel({
   skills,
   activeJob,
+  activeThread,
   selectedItem,
   selectedSkill,
   message,
@@ -47,10 +99,26 @@ export function DirectorPanel({
   onTriggerUpload,
   onRemoveFile,
   onSubmit,
+  onNewThread,
+  styles,
+  selectedStyle,
+  onSelectStyle,
+  musicUrl,
+  onMusicUrlChange,
+  durationSec,
+  onDurationChange,
+  captionsText,
+  onCaptionsChange,
+  renderingFinal,
+  onRenderFinal,
 }: DirectorPanelProps) {
   const [tab, setTab] = useState<'director' | 'inspector'>('director');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const styleList = styles.length ? styles : FALLBACK_STYLES;
+  const styleObj = styleList.find((s) => s.id === selectedStyle) ?? null;
   const [slashIndex, setSlashIndex] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const feedEndRef = useRef<HTMLDivElement>(null);
 
   // Switch automatically to Inspector when a clip/marker/caption is clicked
   useEffect(() => {
@@ -58,6 +126,10 @@ export function DirectorPanel({
       setTab('inspector');
     }
   }, [selectedItem]);
+
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+  }, [activeThread?.id, activeThread?.messages.length, activeJob?.status, submitting]);
 
   // Slash-command autocomplete detection
   const slashMatch = message.match(/(?:^|\s)(\/[^\s]*)$/);
@@ -119,32 +191,53 @@ export function DirectorPanel({
       ? activeJob.analysis_summary.director_notes
       : null;
 
+  const threadMessages = activeThread?.messages ?? [];
+  const canSend =
+    !submitting &&
+    (Boolean(message.trim()) ||
+      Boolean(selectedSkill) ||
+      Boolean(selectedStyle) ||
+      attachedFiles.length > 0);
+
   return (
-    <aside className="w-[348px] shrink-0 bg-[#181A1D] border-l border-[#2B2E33] flex flex-col min-h-0">
+    <aside className="w-[380px] shrink-0 bg-[#141518] border-l border-[#2a2c31] flex flex-col min-h-0">
       {/* Right Panel Tabs */}
-      <div className="h-9 shrink-0 border-b border-[#2B2E33] flex items-center px-2 gap-1 select-none">
-        <button
-          onClick={() => setTab('director')}
-          className={`h-7 px-2.5 rounded-[2px] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
-            tab === 'director'
-              ? 'bg-[#25282E] text-[#E8E6E1]'
-              : 'text-[#93979F] hover:text-[#E8E6E1]'
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span>Director</span>
-        </button>
-        <button
-          onClick={() => setTab('inspector')}
-          className={`h-7 px-2.5 rounded-[2px] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
-            tab === 'inspector'
-              ? 'bg-[#25282E] text-[#E8E6E1]'
-              : 'text-[#93979F] hover:text-[#E8E6E1]'
-          }`}
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          <span>Effect controls</span>
-        </button>
+      <div className="h-9 shrink-0 border-b border-[#2B2E33] flex items-center justify-between px-2 gap-1 select-none">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setTab('director')}
+            className={`h-7 px-2.5 rounded-[2px] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+              tab === 'director'
+                ? 'bg-[#25282E] text-[#E8E6E1]'
+                : 'text-[#93979F] hover:text-[#E8E6E1]'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Director</span>
+          </button>
+          <button
+            onClick={() => setTab('inspector')}
+            className={`h-7 px-2.5 rounded-[2px] text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+              tab === 'inspector'
+                ? 'bg-[#25282E] text-[#E8E6E1]'
+                : 'text-[#93979F] hover:text-[#E8E6E1]'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Effect controls</span>
+          </button>
+        </div>
+
+        {tab === 'director' && (
+          <button
+            onClick={onNewThread}
+            title="Start a fresh Director thread"
+            className="h-6 px-2 rounded bg-[#1d1f24] hover:bg-[#262930] border border-[#2c2f36] text-[10.5px] text-[#c8c7c2] flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+            <span>New chat</span>
+          </button>
+        )}
       </div>
 
       {tab === 'inspector' ? (
@@ -291,7 +384,7 @@ export function DirectorPanel({
           )}
         </div>
       ) : (
-        /* Director Copilot Feed + Docked Composer */
+        /* Interactive T3-Code-Style Director Thread + Composer */
         <div className="flex-1 min-h-0 flex flex-col">
           <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
             {runError && (
@@ -300,8 +393,129 @@ export function DirectorPanel({
               </div>
             )}
 
-            {activeJob ? (
+            {threadMessages.length > 0 ? (
               <>
+                {threadMessages.map((m) => (
+                  <div key={m.id} className="space-y-2 cc-fade-in">
+                    {m.role === 'user' ? (
+                      <div className="ml-6 rounded-xl bg-[#1f2229] border border-[#2f333d] px-3 py-2 text-[#ecebe7]">
+                        <p className="leading-relaxed break-words">{m.text}</p>
+                        {m.attachments.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {m.attachments.map((att) => (
+                              <span
+                                key={att}
+                                className="px-1.5 py-0.5 rounded bg-black/35 text-[10px] font-mono text-[#a2a5ad]"
+                              >
+                                {att}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-[10.5px] text-[#93979F]">
+                          <Sparkles className="w-3 h-3 text-[#E5A00D]" />
+                          <span className="font-medium text-[#ffd98a]">Director</span>
+                        </div>
+                        <div className="text-[#E8E6E1] leading-relaxed pl-0.5">
+                          <RichText text={m.text} />
+                        </div>
+
+                        {m.questions.length > 0 && (
+                          <QuestionCardGroup
+                            questions={m.questions}
+                            answered={m.answered}
+                            selectedAnswers={m.selected_answers}
+                            disabled={submitting}
+                            onSubmitAnswers={(answers, customNote) =>
+                              onSubmit({
+                                answers,
+                                overrideText: customNote?.trim() || undefined,
+                              })
+                            }
+                            onSkipAutoBuild={() => onSubmit({ autoBuild: true })}
+                          />
+                        )}
+
+                        {m.blueprint && <BlueprintCard blueprint={m.blueprint} />}
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {submitting && (
+                  <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#191b20] border border-[#2a2c31] text-[11px] text-[#b4b7bf] cc-fade-in">
+                    <Loader2 className="w-3.5 h-3.5 text-[#f0a81c] animate-spin shrink-0" />
+                    <span>Director is analyzing clips & preparing your options…</span>
+                  </div>
+                )}
+
+                {activeJob && (
+                  <div className="space-y-2 pt-1">
+                    {activeJob.status === 'running' && (
+                      <div className="rounded-xl border border-[#f0a81c]/35 bg-[#1b1c20] p-2.5 text-[11px] text-[#d6d4cf] flex items-center gap-2">
+                        <Loader2 className="w-3.5 h-3.5 text-[#f0a81c] animate-spin shrink-0" />
+                        <span className="truncate">
+                          {activeJob.steps.find((s) => s.status === 'working')?.label ?? 'Rendering…'}
+                        </span>
+                      </div>
+                    )}
+
+                    {activeJob.status === 'completed' && activeJob.exports?.preview_video && (
+                      <div className="rounded-xl border border-[#5dd39e]/35 bg-[#5dd39e]/[0.06] p-3 space-y-2.5 cc-fade-in">
+                        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#bdf0d6]">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Completed — your edit is ready</span>
+                        </div>
+                        {directorNotes && (
+                          <p className="text-[11px] text-[#c8c7c2] leading-relaxed">{directorNotes}</p>
+                        )}
+                        <div className="flex flex-wrap gap-1.5">
+                          <a
+                            href={api.downloadUrl(activeJob.id, activeJob.exports.final_video ? 'final_video' : 'preview_video')}
+                            download
+                            className="h-7 px-2.5 rounded-md bg-[#f0a81c] hover:bg-[#ffc04d] text-[#141517] text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Download className="w-3 h-3" />
+                            {activeJob.exports.final_video ? 'Download 1080p' : 'Download video'}
+                          </a>
+                          {!activeJob.exports.final_video && activeJob.analysis_summary?.quality === 'preview' && (
+                            <button
+                              onClick={() => onRenderFinal(activeJob.id)}
+                              disabled={renderingFinal}
+                              className="h-7 px-2.5 rounded-md bg-[#22252a] hover:bg-[#2c3037] border border-[#33363c] text-[11px] text-[#ecebe7] flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              {renderingFinal ? <Loader2 className="w-3 h-3 animate-spin" /> : <Film className="w-3 h-3" />}
+                              {renderingFinal ? 'Rendering 1080p…' : 'Render 1080p'}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
+                          {[
+                            { label: 'Faster cuts', text: 'Make the post-drop cuts twice as fast' },
+                            { label: 'Dark Psych look', text: 'Switch to Dark Psych / Sigma style' },
+                            { label: 'Cinema Hook', text: 'Switch to Cinema Hook with 21:9 bars' },
+                          ].map((q) => (
+                            <button
+                              key={q.label}
+                              onClick={() => onSubmit({ overrideText: q.text, autoBuild: true })}
+                              disabled={submitting}
+                              className="px-2 py-0.5 rounded-full bg-[#1a1c20] hover:bg-[#25282e] border border-[#2f333a] text-[10px] text-[#b4b7bf] hover:text-[#ecebe7] cursor-pointer"
+                            >
+                              {q.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : activeJob ? (
+              /* Fallback display when viewing an older standalone job */
+              <div className="space-y-2.5">
                 <div className="bg-[#141517] border border-[#2B2E33] rounded-[3px] p-2.5">
                   <div className="flex items-center justify-between text-[11px] text-[#93979F] mb-1">
                     <span className="font-mono text-[#E5A00D]">/{activeJob.skill_id}</span>
@@ -311,36 +525,47 @@ export function DirectorPanel({
                     {activeJob.prompt}
                   </p>
                 </div>
-
                 <div className="bg-[#1C1E21] border border-[#2B2E33] rounded-[3px] p-2.5 space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#93979F]">
-                    <Sparkles className="w-3 h-3 text-[#E5A00D]" />
-                    <span>CutCraft status</span>
-                  </div>
                   <p className="text-[#E8E6E1] leading-relaxed">
                     {activeJob.assistant_message.replace(/\*\*/g, '')}
                   </p>
-                  {directorNotes && (
-                    <div className="pt-2 border-t border-[#2B2E33]">
-                      <span className="block text-[11px] text-[#E5A00D] mb-0.5">
-                        AI Director notes
-                      </span>
-                      <p className="text-[#C8C7C2] leading-relaxed">{directorNotes}</p>
-                    </div>
-                  )}
                 </div>
-              </>
+              </div>
             ) : (
               <div className="space-y-3 text-[#93979F] leading-relaxed">
-                <p className="text-[#E8E6E1] font-medium">Direct your edit</p>
+                <p className="text-[#E8E6E1] font-medium text-[13px]">Interactive AI Director</p>
                 <p>
-                  Type <span className="font-mono text-[#E5A00D]">/</span> to pick any built-in or linked laptop skill, paste a reel URL, or describe the pacing you want.
+                  Attach clips or grab a scene from <span className="text-[#E5A00D]">MovieBox</span>, then tell me what you're going for — or just send <span className="text-[#ecebe7]">"edit this"</span> and I'll ask you quick questions on style, music, and captions before cutting.
                 </p>
-                <p className="text-[11px] text-[#666B73]">
-                  Frontier models in Director mode inspect extracted shot keyframes and beats to craft custom motion curves and transitions. Local models run in fast Router mode.
-                </p>
+                {styleObj && (
+                  <DraftStylePreview
+                    style={styleObj}
+                    musicUrl={musicUrl}
+                    durationSec={durationSec}
+                    captionsText={captionsText}
+                  />
+                )}
+                {attachedFiles.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      onClick={() => onSubmit({ overrideText: 'Ask me how I want this edited' })}
+                      disabled={submitting}
+                      className="px-2.5 py-1 rounded-lg bg-[#f0a81c]/15 hover:bg-[#f0a81c]/25 border border-[#f0a81c]/45 text-[11px] text-[#ffd98a] font-medium cursor-pointer"
+                    >
+                      Ask me questions first
+                    </button>
+                    <button
+                      onClick={() => onSubmit({ autoBuild: true })}
+                      disabled={submitting}
+                      className="px-2.5 py-1 rounded-lg bg-[#22252a] hover:bg-[#2c3037] border border-[#32363d] text-[11px] text-[#d6d4cf] cursor-pointer"
+                    >
+                      Auto-build now
+                    </button>
+                  </div>
+                )}
               </div>
             )}
+            <div ref={feedEndRef} />
           </div>
 
           {/* Docked Prompt Composer */}
@@ -369,6 +594,63 @@ export function DirectorPanel({
                     </span>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {/* Edit style chips */}
+            <div className="mb-2">
+              <StyleGallery styles={styles} selected={selectedStyle} onSelect={onSelectStyle} compact />
+            </div>
+
+            {/* Advanced: music, length, captions */}
+            <button
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className="mb-1.5 flex items-center gap-1 text-[10.5px] text-[#8d9099] hover:text-[#ecebe7] cursor-pointer"
+            >
+              <ChevronDown className={`w-3 h-3 transition-transform ${advancedOpen ? '' : '-rotate-90'}`} />
+              <span>Music · length · captions</span>
+              {(musicUrl || durationSec || captionsText) && <span className="w-1.5 h-1.5 rounded-full bg-[#f0a81c]" />}
+            </button>
+            {advancedOpen && (
+              <div className="mb-2 space-y-1.5 cc-fade-in">
+                <label className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-[#1C1E21] border border-[#2B2E33] focus-within:border-[#E5A00D]">
+                  <Music2 className="w-3 h-3 text-[#8d9099] shrink-0" />
+                  <input
+                    value={musicUrl}
+                    onChange={(e) => onMusicUrlChange(e.target.value)}
+                    placeholder="Song link (YouTube / SoundCloud) — optional"
+                    className="flex-1 min-w-0 bg-transparent text-[11px] text-[#E8E6E1] placeholder-[#5b5f68] focus:outline-none"
+                  />
+                </label>
+                <div className="flex items-center gap-2 h-7 px-2 rounded-md bg-[#1C1E21] border border-[#2B2E33]">
+                  <Timer className="w-3 h-3 text-[#8d9099] shrink-0" />
+                  <input
+                    type="range"
+                    min={6}
+                    max={45}
+                    step={1}
+                    value={durationSec ?? styleObj?.target_sec ?? 18}
+                    onChange={(e) => onDurationChange(Number(e.target.value))}
+                    className="flex-1 accent-[#f0a81c]"
+                  />
+                  <span className="font-mono text-[10.5px] text-[#E8E6E1] w-9 text-right tabular-nums">
+                    {durationSec ?? styleObj?.target_sec ?? 18}s
+                  </span>
+                  {durationSec && (
+                    <button onClick={() => onDurationChange(null)} className="text-[#6b6f78] hover:text-white cursor-pointer" title="Use style default">
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                <label className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-[#1C1E21] border border-[#2B2E33] focus-within:border-[#E5A00D]">
+                  <Type className="w-3 h-3 text-[#8d9099] shrink-0" />
+                  <input
+                    value={captionsText}
+                    onChange={(e) => onCaptionsChange(e.target.value)}
+                    placeholder="Captions: hook line | second line"
+                    className="flex-1 min-w-0 bg-transparent text-[11px] text-[#E8E6E1] placeholder-[#5b5f68] focus:outline-none"
+                  />
+                </label>
               </div>
             )}
 
@@ -414,41 +696,63 @@ export function DirectorPanel({
 
             <textarea
               ref={inputRef}
-              rows={3}
+              rows={2}
               value={message}
               onChange={(e) => {
                 onMessageChange(e.target.value);
                 setSlashIndex(0);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Paste reel URL, type / for skills, or give editing notes..."
-              className="w-full bg-[#1C1E21] border border-[#2B2E33] focus:border-[#E5A00D] rounded-[3px] px-2.5 py-2 text-xs text-[#E8E6E1] placeholder-[#666B73] focus:outline-none resize-none leading-relaxed"
+              placeholder={
+                threadMessages.length > 0
+                  ? 'Ask to tweak pacing, style, hook text, or 1080p…'
+                  : styleObj
+                    ? `Describe your ${styleObj.label} edit (or hit Send)…`
+                    : 'Describe your edit, or just say "edit this"…'
+              }
+              className="w-full bg-[#1C1E21] border border-[#2B2E33] focus:border-[#E5A00D] rounded-lg px-2.5 py-2 text-xs text-[#E8E6E1] placeholder-[#666B73] focus:outline-none resize-none leading-relaxed"
             />
 
-            <div className="flex items-center justify-between mt-2">
+            <div className="flex items-center justify-between mt-2 gap-1.5">
               <button
                 onClick={onTriggerUpload}
                 className="h-7 px-2 rounded-[2px] hover:bg-[#22252A] text-[11px] text-[#93979F] hover:text-[#E8E6E1] flex items-center gap-1 cursor-pointer"
               >
                 <Paperclip className="w-3.5 h-3.5" />
-                <span>Attach media</span>
+                <span>Attach</span>
               </button>
 
-              <button
-                onClick={onSubmit}
-                disabled={
-                  submitting ||
-                  (!message.trim() && !selectedSkill && attachedFiles.length === 0)
-                }
-                className="h-7 px-3 rounded-[2px] bg-[#E5A00D] hover:bg-[#F0AE24] disabled:opacity-35 text-[#141517] font-medium text-xs flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                {submitting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ArrowUp className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1.5">
+                {attachedFiles.length > 0 && (
+                  <button
+                    onClick={() => onSubmit({ autoBuild: true })}
+                    disabled={!canSend}
+                    title="Skip questions and auto-build immediately"
+                    className="h-8 px-2.5 rounded-lg bg-[#22252A] hover:bg-[#2d3138] disabled:opacity-35 border border-[#32363D] text-[#ecebe7] text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Zap className="w-3 h-3 text-[#E5A00D]" />
+                    <span>Auto</span>
+                  </button>
                 )}
-                <span>Build timeline</span>
-              </button>
+                <button
+                  onClick={() => onSubmit()}
+                  disabled={!canSend}
+                  className="h-8 px-3.5 rounded-lg bg-[#E5A00D] hover:bg-[#F0AE24] disabled:opacity-35 text-[#141517] font-semibold text-xs flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {threadMessages.length > 0
+                      ? 'Send'
+                      : selectedStyle
+                        ? `Edit · ${styleObj?.label ?? selectedStyle}`
+                        : 'Send'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

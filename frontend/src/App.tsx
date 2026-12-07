@@ -3,7 +3,10 @@ import { api, extractMediaUrls } from './api';
 import type {
   AppConfig,
   BridgeStatus,
+  DirectorThread,
+  EditStyle,
   JobState,
+  LibraryItem,
   SelectedTimelineItem,
   SkillManifest,
   UsageBudget,
@@ -18,6 +21,7 @@ import { TimelineDeck } from './components/TimelineDeck';
 import { SettingsModal } from './components/SettingsModal';
 import { LinkSkillModal } from './components/LinkSkillModal';
 import { UsageModal } from './components/UsageModal';
+import { MovieBoxBrowser } from './components/MovieBoxBrowser';
 
 export default function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -41,10 +45,23 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
 
+  // Seamless edit controls + MovieBox inbox + Conversational Director Threads
+  const [styles, setStyles] = useState<EditStyle[]>([]);
+  const [selectedStyle, setSelectedStyle] = useState<string | null>(null);
+  const [musicUrl, setMusicUrl] = useState('');
+  const [durationSec, setDurationSec] = useState<number | null>(null);
+  const [captionsText, setCaptionsText] = useState('');
+  const [library, setLibrary] = useState<LibraryItem[]>([]);
+  const [threads, setThreads] = useState<DirectorThread[]>([]);
+  const [activeThread, setActiveThread] = useState<DirectorThread | null>(null);
+  const [renderingFinal, setRenderingFinal] = useState<string | null>(null);
+  const seenReady = useRef<Set<string> | null>(null);
+
   // Modals & UI actions
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const [linkSkillOpen, setLinkSkillOpen] = useState(false);
+  const [movieboxOpen, setMovieboxOpen] = useState(() => new URLSearchParams(window.location.search).has('moviebox'));
   const [reloadingSkills, setReloadingSkills] = useState(false);
   const [savingModel, setSavingModel] = useState(false);
 
@@ -77,19 +94,38 @@ export default function App() {
     let mounted = true;
     const boot = async () => {
       try {
-        const [cfg, skillList, jobList, bridge, usageSnap] = await Promise.all([
+        const [cfg, skillList, jobList, bridge, usageSnap, styleList, threadList] = await Promise.all([
           api.getConfig(),
           api.listSkills(),
           api.listJobs(),
           api.getPremiereStatus().catch(() => ({ connected_clients: 0, last_event: null })),
           api.getUsage().catch(() => null),
+          api.listStyles().catch(() => [] as EditStyle[]),
+          api.listThreads().catch(() => [] as DirectorThread[]),
         ]);
         if (!mounted) return;
+        setStyles(styleList);
+        setThreads(threadList);
         setConfig(cfg);
         setSkills(skillList);
         setJobs(jobList);
-        if (jobList.length > 0) {
+        const params = new URLSearchParams(window.location.search);
+        const startNew = params.has('new');
+        const targetThreadId = params.get('thread');
+        if (targetThreadId) {
+          const targetTh = threadList.find((t) => t.id === targetThreadId);
+          if (targetTh) {
+            setActiveThread(targetTh);
+            if (targetTh.active_job_id) {
+              setActiveJob(jobList.find((j) => j.id === targetTh.active_job_id) ?? null);
+            }
+          }
+        } else if (!startNew && jobList.length > 0) {
           setActiveJob(jobList[0]);
+          const matchedThread = threadList.find((t) => t.active_job_id === jobList[0].id);
+          if (matchedThread) setActiveThread(matchedThread);
+        } else if (!startNew && threadList.length > 0) {
+          setActiveThread(threadList[0]);
         }
         setBridgeStatus(bridge);
         setUsage(usageSnap);
@@ -102,6 +138,49 @@ export default function App() {
       mounted = false;
     };
   }, []);
+
+  // MovieBox / link inbox: poll fast while something downloads, auto-attach fresh arrivals
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const items = await api.listLibrary();
+      setLibrary(items);
+      const readyNow = items.filter((i) => i.status === 'ready' && i.probe);
+      if (seenReady.current === null) {
+        seenReady.current = new Set(readyNow.map((i) => i.id));
+        return items;
+      }
+      const fresh = readyNow.filter((i) => !seenReady.current!.has(i.id));
+      fresh.forEach((i) => seenReady.current!.add(i.id));
+      if (fresh.length) {
+        setAttachedFiles((prev) => {
+          const have = new Set(prev.map((f) => f.path));
+          return [...prev, ...fresh.map((i) => i.probe!).filter((p) => !have.has(p.path))];
+        });
+      }
+      return items;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const libraryBusy = library.some((i) => i.status === 'queued' || i.status === 'downloading');
+  useEffect(() => {
+    void refreshLibrary();
+    const timer = window.setInterval(() => void refreshLibrary(), libraryBusy ? 1500 : 6000);
+    return () => window.clearInterval(timer);
+  }, [refreshLibrary, libraryBusy]);
+
+  const handleRenderFinal = async (jobId: string) => {
+    setRenderingFinal(jobId);
+    setRunError(null);
+    try {
+      upsertJob(await api.renderFinal(jobId));
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : '1080p render failed');
+    } finally {
+      setRenderingFinal(null);
+    }
+  };
 
   // Poll Premiere Pro bridge status every 3s
   useEffect(() => {
@@ -228,9 +307,45 @@ export default function App() {
     setMessage(template);
   };
 
-  const handleSubmitJob = async () => {
-    const trimmed = message.trim();
-    if (!trimmed && !selectedSkill && attachedFiles.length === 0) return;
+  const handleNewThread = () => {
+    setActiveThread(null);
+    setActiveJob(null);
+    setSelectedItem(null);
+    setPlayheadSec(0);
+    setRunError(null);
+  };
+
+  const handleSelectThread = (th: DirectorThread) => {
+    setActiveThread(th);
+    if (th.selected_style) setSelectedStyle(th.selected_style);
+    if (th.music_url) setMusicUrl(th.music_url);
+    if (th.duration_sec) setDurationSec(th.duration_sec);
+    if (th.captions_text) setCaptionsText(th.captions_text);
+    const matchingJob = th.active_job_id
+      ? jobs.find((j) => j.id === th.active_job_id) ?? null
+      : null;
+    setActiveJob(matchingJob);
+    setSelectedItem(null);
+    setPlayheadSec(0);
+    setRunError(null);
+  };
+
+  const handleSubmitJob = async (submitOpts?: {
+    autoBuild?: boolean;
+    overrideText?: string;
+    answers?: Record<string, string[]>;
+  }) => {
+    const rawText = submitOpts?.overrideText ?? message;
+    const trimmed = rawText.trim();
+    if (
+      !trimmed &&
+      !selectedSkill &&
+      !selectedStyle &&
+      attachedFiles.length === 0 &&
+      !submitOpts?.answers
+    ) {
+      return;
+    }
 
     setSubmitting(true);
     setRunError(null);
@@ -239,32 +354,87 @@ export default function App() {
 
     const mediaUrls = extractMediaUrls(trimmed);
     const localFiles = attachedFiles.map((f) => f.path);
-    const finalMessage =
-      trimmed ||
-      (selectedSkill
-        ? `Run ${selectedSkill.slash_command}`
-        : 'Build a Premiere Pro timeline from attached footage');
+
+    // If a non-universal legacy skill is explicitly selected (e.g. /smart-clean, /auto-captions, /reel-recreate),
+    // dispatch directly to the legacy skill runner.
+    const isUniversalOrChat =
+      !selectedSkill ||
+      selectedSkill.builtin_pipeline === 'edit' ||
+      (selectedSkill.builtin_pipeline?.startsWith('edit:') ?? false);
+
+    if (!isUniversalOrChat && selectedSkill) {
+      const finalMessage = trimmed || `Run ${selectedSkill.slash_command}`;
+      const options: Record<string, unknown> = {};
+      if (selectedStyle) options.style = selectedStyle;
+      if (musicUrl.trim()) options.music_url = musicUrl.trim();
+      if (durationSec) options.duration_sec = durationSec;
+      if (captionsText.trim()) options.captions = captionsText.trim();
+      try {
+        const created = await api.runJob({
+          message: finalMessage,
+          skill_id: selectedSkill.id,
+          model: config?.active_model_id ?? null,
+          media_urls: mediaUrls,
+          local_files: localFiles,
+          options,
+        });
+        setActiveJob(created);
+        setJobs((prev) => [created, ...prev.filter((j) => j.id !== created.id)]);
+        if (!submitOpts?.overrideText) setMessage('');
+      } catch (err) {
+        setRunError(err instanceof Error ? err.message : 'Failed to start job');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Conversational T3-Code-style Director thread
+    const skillStyle = selectedSkill?.builtin_pipeline?.startsWith('edit:')
+      ? selectedSkill.builtin_pipeline.slice(5)
+      : null;
+    const effectiveStyle = selectedStyle ?? skillStyle;
 
     try {
-      const created = await api.runJob({
-        message: finalMessage,
-        skill_id: selectedSkill?.id ?? null,
-        model: config?.active_model_id ?? null,
-        media_urls: mediaUrls,
+      let threadId = activeThread?.id;
+      if (!threadId) {
+        const createdThread = await api.createThread();
+        threadId = createdThread.id;
+      }
+
+      const res = await api.postThreadMessage(threadId, {
+        text: trimmed,
         local_files: localFiles,
+        media_urls: mediaUrls,
+        style_id: effectiveStyle,
+        music_url: musicUrl.trim() || null,
+        duration_sec: durationSec,
+        captions_text: captionsText.trim() || null,
+        answers: submitOpts?.answers ?? null,
+        auto_build: Boolean(submitOpts?.autoBuild),
+        model: config?.active_model_id ?? null,
       });
-      setActiveJob(created);
-      setJobs((prev) => [created, ...prev.filter((j) => j.id !== created.id)]);
-      setMessage('');
+
+      setActiveThread(res.thread);
+      setThreads((prev) => [res.thread, ...prev.filter((t) => t.id !== res.thread.id)]);
+      if (res.thread.selected_style) setSelectedStyle(res.thread.selected_style);
+
+      if (res.job) {
+        setActiveJob(res.job);
+        setJobs((prev) => [res.job!, ...prev.filter((j) => j.id !== res.job!.id)]);
+      }
+      if (!submitOpts?.overrideText && !submitOpts?.answers) {
+        setMessage('');
+      }
     } catch (err) {
-      setRunError(err instanceof Error ? err.message : 'Failed to start job');
+      setRunError(err instanceof Error ? err.message : 'Director turn failed');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#141517] text-[#E8E6E1]">
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0f1012] text-[#ecebe7]">
       {/* Hidden shared media + subtitle/lyric upload input */}
       <input
         ref={fileInputRef}
@@ -295,6 +465,8 @@ export default function App() {
         <Sidebar
           skills={skills}
           jobs={jobs}
+          threads={threads}
+          activeThreadId={activeThread?.id ?? null}
           attachedFiles={attachedFiles}
           activeJobId={activeJob?.id ?? null}
           selectedSkillId={selectedSkill?.id ?? null}
@@ -302,22 +474,28 @@ export default function App() {
           onSelectSkill={(s) => setSelectedSkill(s)}
           onSelectJob={(job) => {
             setActiveJob(job);
+            const matchedThread = threads.find((t) => t.active_job_id === job.id) ?? null;
+            setActiveThread(matchedThread);
             setSelectedItem(null);
             setPlayheadSec(0);
             setRunError(null);
           }}
-          onNewSequence={() => {
-            setActiveJob(null);
-            setSelectedItem(null);
-            setPlayheadSec(0);
-            setRunError(null);
-          }}
+          onSelectThread={handleSelectThread}
+          onNewSequence={handleNewThread}
           onOpenLinkSkill={() => setLinkSkillOpen(true)}
           onReloadSkills={handleReloadSkills}
           onTriggerUpload={() => fileInputRef.current?.click()}
           onRemoveFile={(path) =>
             setAttachedFiles((prev) => prev.filter((f) => f.path !== path))
           }
+          libraryItems={library}
+          onAttachProbe={(probe) =>
+            setAttachedFiles((prev) =>
+              prev.some((f) => f.path === probe.path) ? prev : [...prev, probe]
+            )
+          }
+          onLibraryChanged={() => void refreshLibrary()}
+          onOpenMovieBox={() => setMovieboxOpen(true)}
         />
 
         <ProgramMonitor
@@ -326,11 +504,24 @@ export default function App() {
           onSeek={setPlayheadSec}
           onQuickStart={handleQuickStart}
           onTriggerUpload={() => fileInputRef.current?.click()}
+          onOpenMovieBox={() => setMovieboxOpen(true)}
+          styles={styles}
+          selectedStyle={selectedStyle}
+          onSelectStyle={setSelectedStyle}
+          attachedCount={attachedFiles.length}
+          renderingFinal={renderingFinal === activeJob?.id}
+          onRenderFinal={handleRenderFinal}
+          onNewEdit={handleNewThread}
+          musicUrl={musicUrl}
+          durationSec={durationSec}
+          captionsText={captionsText}
+          latestBlueprint={activeThread?.latest_blueprint ?? null}
         />
 
         <DirectorPanel
           skills={skills}
           activeJob={activeJob}
+          activeThread={activeThread}
           selectedItem={selectedItem}
           selectedSkill={selectedSkill}
           message={message}
@@ -344,6 +535,18 @@ export default function App() {
             setAttachedFiles((prev) => prev.filter((f) => f.path !== path))
           }
           onSubmit={handleSubmitJob}
+          onNewThread={handleNewThread}
+          styles={styles}
+          selectedStyle={selectedStyle}
+          onSelectStyle={setSelectedStyle}
+          musicUrl={musicUrl}
+          onMusicUrlChange={setMusicUrl}
+          durationSec={durationSec}
+          onDurationChange={setDurationSec}
+          captionsText={captionsText}
+          onCaptionsChange={setCaptionsText}
+          renderingFinal={renderingFinal === activeJob?.id}
+          onRenderFinal={handleRenderFinal}
         />
       </div>
 
@@ -354,6 +557,12 @@ export default function App() {
         selected={selectedItem}
         onSeek={setPlayheadSec}
         onSelect={setSelectedItem}
+      />
+
+      <MovieBoxBrowser
+        open={movieboxOpen}
+        onClose={() => setMovieboxOpen(false)}
+        onAdded={() => void refreshLibrary()}
       />
 
       {/* Universal Model & Endpoint Settings Modal */}

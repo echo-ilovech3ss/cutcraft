@@ -154,6 +154,137 @@ export interface JobExports {
   captions_srt?: string | null;
   timeline_json?: string | null;
   preview_video?: string | null;
+  final_video?: string | null;
+}
+
+export interface EditStyle {
+  id: string;
+  label: string;
+  tagline: string;
+  framing: string;
+  framing_label: string;
+  grade_summary: string;
+  pace_summary: string;
+  caption_style_label: string;
+  swatch: string[];
+  pre_shot_sec: number;
+  post_shot_sec: number;
+  drop_ratio: number;
+  target_sec: number;
+  ramps: boolean;
+}
+
+export interface QuestionOption {
+  label: string;
+  description?: string | null;
+  value: string;
+  recommended: boolean;
+}
+
+export interface DirectorQuestion {
+  id: string;
+  header: string;
+  question: string;
+  multi_select: boolean;
+  options: QuestionOption[];
+}
+
+export interface EditBlueprint {
+  style_id: string;
+  style_label: string;
+  framing: string;
+  framing_label: string;
+  grade_summary: string;
+  pace_summary: string;
+  transitions: string[];
+  duration_sec: number;
+  music_mode: string;
+  music_plan: string;
+  music_url?: string | null;
+  dialogue_hook: boolean;
+  captions_mode: string;
+  captions_style_label: string;
+  captions_preview: string[];
+  bw_post_drop: boolean;
+  swatch: string[];
+  director_notes: string;
+  sequence_name?: string | null;
+  animation_level?: string;
+  top_title?: string | null;
+  bottom_tag?: string | null;
+}
+
+export interface ThreadMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+  attachments: string[];
+  questions: DirectorQuestion[];
+  answered: boolean;
+  selected_answers?: Record<string, string[]> | null;
+  blueprint?: EditBlueprint | null;
+  job_id?: string | null;
+}
+
+export interface DirectorThread {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  local_files: string[];
+  media_urls: string[];
+  selected_style?: string | null;
+  music_url?: string | null;
+  duration_sec?: number | null;
+  captions_text?: string | null;
+  music_mode?: string | null;
+  captions_mode?: string | null;
+  dialogue_hook?: boolean | null;
+  bw_post_drop?: boolean | null;
+  animation_level?: string | null;
+  active_job_id?: string | null;
+  latest_blueprint?: EditBlueprint | null;
+  messages: ThreadMessage[];
+}
+
+export interface ThreadMessageRequest {
+  text: string;
+  local_files: string[];
+  media_urls: string[];
+  style_id?: string | null;
+  music_url?: string | null;
+  duration_sec?: number | null;
+  captions_text?: string | null;
+  answers?: Record<string, string[]> | null;
+  auto_build?: boolean;
+  animation_level?: string | null;
+  model?: string | null;
+}
+
+export interface ThreadTurnResponse {
+  thread: DirectorThread;
+  job?: JobState | null;
+}
+
+export type LibraryStatus = 'queued' | 'downloading' | 'ready' | 'failed';
+
+export interface LibraryItem {
+  id: string;
+  title: string;
+  source: string;
+  provider?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  cover_url?: string | null;
+  status: LibraryStatus;
+  progress_pct: number;
+  path?: string | null;
+  subtitle_path?: string | null;
+  thumb_path?: string | null;
+  probe?: VideoProbe | null;
+  error?: string | null;
+  created_at: string;
 }
 
 export interface JobState {
@@ -301,3 +432,70 @@ export type SelectedTimelineItem =
   | { kind: 'clip'; trackName: string; clip: ClipItem }
   | { kind: 'caption'; caption: CaptionCue }
   | { kind: 'marker'; marker: TimelineMarker };
+
+// ---------------------------------------------------------------- MovieBox source
+
+export interface MbTitle {
+  id: string;
+  title: string;
+  kind: 'movie' | 'series' | 'short' | 'other';
+  year?: string | null;
+  cover?: string | null;
+  backdrop?: string | null;
+  genre?: string | null;
+  rating?: string | null;
+  country?: string | null;
+  duration_sec?: number | null;
+  seasons?: number | null;
+  badge?: string | null;
+  has_resource: boolean;
+}
+
+export interface MbShelf {
+  title: string;
+  items: MbTitle[];
+}
+
+export interface MbTitleDetails extends Omit<MbTitle, 'seasons'> {
+  description: string;
+  seasons: { season: number; episodes: number[] }[];
+  dubs: { id: string; name: string; original: boolean }[];
+}
+
+export interface MbStream {
+  url: string;
+  resolution?: number | null;
+  size_bytes?: number | null;
+  codec?: string | null;
+  format: 'mp4' | 'dash';
+  label: string;
+  resource_id?: string | null;
+  duration_sec?: number | null;
+}
+
+export interface MbSubtitle {
+  lang: string;
+  name: string;
+  url: string;
+}
+
+export interface MbStreams {
+  streams: MbStream[];
+  subtitles: MbSubtitle[];
+}
+
+export type MbMode = 'highlights' | 'range' | 'full';
+
+export interface MbUseRequest {
+  id: string;
+  season: number;
+  episode: number;
+  title?: string;
+  cover_url?: string | null;
+  mode: MbMode;
+  start_sec?: number;
+  duration_sec?: number;
+  clips?: number;
+  stream_url?: string;
+  subtitle_lang?: string;
+}

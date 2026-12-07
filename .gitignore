@@ -7,9 +7,13 @@
 # Runtime data, downloads, scratch media
 /data/jobs/
 /data/uploads/
+/data/library/
 /data/exports/
 /data/research/
+/data/threads/
 /assets/sfx/*.wav
+__pycache__/
+*.pyc
 reel.mp4
 reel.info.json
 *.mp4

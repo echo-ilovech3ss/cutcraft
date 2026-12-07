@@ -7,6 +7,7 @@ description = "High-performance Rust agentic video editor & Premiere Pro timelin
 [dependencies]
 axum = { version = "0.8", features = ["ws", "multipart"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,4 +24,8 @@ urlencoding = "2"
 walkdir = "2"
 base64 = "0.22"
 futures-util = "0.3"
+hmac = "0.13.0"
+md-5 = "0.11.0"
+rand = "0.10.2"
+url = "2.5.8"
 

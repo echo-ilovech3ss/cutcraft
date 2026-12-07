@@ -1610,6 +1610,7 @@ mod tests {
             bass_drop: Some("C:\\sfx\\bass_drop.wav".to_string()),
             riser: Some("C:\\sfx\\riser.wav".to_string()),
             horror_sting: Some("C:\\sfx\\horror_sting.wav".to_string()),
+            ..Default::default()
         }
     }
 

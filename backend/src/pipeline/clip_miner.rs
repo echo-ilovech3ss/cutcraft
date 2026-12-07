@@ -464,9 +464,15 @@ fn score_window(
     let audio_mean = slice.iter().map(|m| m.audio_rms).sum::<f64>() / n;
     let audio_score = (audio_mean * 0.5 + audio_peak * 0.5).clamp(0.0, 1.0);
 
-    // Reject solid black / solid white dead frames
+    // Reject solid black / solid white dead frames or fade-to-black windows
+    let dead_count = slice
+        .iter()
+        .filter(|m| (m.mean_luma < 10.0 && m.contrast < 0.14) || (m.mean_luma > 246.0 && m.contrast < 0.10))
+        .count();
     let is_dead_frame =
-        (avg_luma < 7.0 && contrast_score < 0.08) || (avg_luma > 247.0 && contrast_score < 0.08);
+        (avg_luma < 12.0 && contrast_score < 0.15)
+            || (avg_luma > 245.0 && contrast_score < 0.10)
+            || dead_count * 3 > slice.len().max(1);
     if is_dead_frame {
         return None;
     }
