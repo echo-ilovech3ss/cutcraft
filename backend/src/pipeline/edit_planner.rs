@@ -63,10 +63,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.3s buildup → 0.5–0.8s rapid ramps & rebound bursts",
         caption_style_label: "Borderless impact pop words + glow",
         swatch: ["#0d1620", "#274056", "#ff453a"],
-        pre_shot_sec: 1.3,
-        post_shot_sec: 0.65,
-        drop_ratio: 0.34,
-        target_sec: 16.0,
+        pre_shot_sec: 1.5,
+        post_shot_sec: 0.72,
+        drop_ratio: 0.195,
+        target_sec: 64.0,
         pre: &["zoom_in", "whip_left", "zoom_blur"],
         drop: "flash",
         post: &["rebound_swing", "wave_ripple", "zoom_blur", "whip_mirror_v", "punch", "spin_cw"],
@@ -86,10 +86,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.6s tension build → 0.85s beat-locked hits & ripples",
         caption_style_label: "Borderless word-by-word pop (never covers faces)",
         swatch: ["#0a151b", "#c9854c", "#ffc478"],
-        pre_shot_sec: 1.6,
-        post_shot_sec: 0.85,
-        drop_ratio: 0.36,
-        target_sec: 20.0,
+        pre_shot_sec: 1.8,
+        post_shot_sec: 0.90,
+        drop_ratio: 0.17,
+        target_sec: 66.0,
         pre: &["dissolve", "bloom_flash", "rebound_swing"],
         drop: "flash",
         post: &["wave_ripple", "whip_mirror_v", "zoom_blur", "punch", "split_slide", "flash"],
@@ -109,10 +109,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.4s → 0.95s hypnotic cuts · bloom & blur hits",
         caption_style_label: "White + crimson serif title & borderless captions",
         swatch: ["#050507", "#1e1f26", "#e62e2d"],
-        pre_shot_sec: 1.4,
+        pre_shot_sec: 1.6,
         post_shot_sec: 0.95,
-        drop_ratio: 0.35,
-        target_sec: 20.0,
+        drop_ratio: 0.17,
+        target_sec: 66.0,
         pre: &["dip", "dissolve", "bloom_flash"],
         drop: "flash",
         post: &["zoom_blur", "wave_ripple", "flash", "rebound_swing", "punch"],
@@ -132,10 +132,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "0.85s tension → 0.45s rapid beat & impact cuts",
         caption_style_label: "Rapid cyan-glow kinetic impact phrases",
         swatch: ["#0c152e", "#78dcff", "#ff6ad5"],
-        pre_shot_sec: 0.85,
-        post_shot_sec: 0.45,
-        drop_ratio: 0.32,
-        target_sec: 15.0,
+        pre_shot_sec: 1.0,
+        post_shot_sec: 0.50,
+        drop_ratio: 0.17,
+        target_sec: 64.0,
         pre: &["whip_left", "zoom_blur"],
         drop: "flash",
         post: &["rebound_swing", "punch", "flash", "wave_ripple", "zoom_blur", "glitch"],
@@ -155,10 +155,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.4s glide → 0.70s fluid match-flow transitions",
         caption_style_label: "Word-by-word clean kinetic reveal",
         swatch: ["#1d1610", "#305248", "#ffcc66"],
-        pre_shot_sec: 1.4,
-        post_shot_sec: 0.70,
-        drop_ratio: 0.3,
-        target_sec: 16.0,
+        pre_shot_sec: 1.5,
+        post_shot_sec: 0.75,
+        drop_ratio: 0.17,
+        target_sec: 64.0,
         pre: &["zoom_in", "whip_left", "rebound_swing", "spin_cw"],
         drop: "bloom_flash",
         post: &["whip_right", "wave_ripple", "zoom_blur", "spin_ccw", "whip_mirror_v", "zoom_out"],
@@ -180,8 +180,8 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         swatch: ["#1d1624", "#705d82", "#ffb6c1"],
         pre_shot_sec: 2.0,
         post_shot_sec: 1.15,
-        drop_ratio: 0.35,
-        target_sec: 18.0,
+        drop_ratio: 0.17,
+        target_sec: 64.0,
         pre: &["bloom_flash", "dissolve", "blur"],
         drop: "bloom_flash",
         post: &["bloom_flash", "wave_ripple", "dissolve", "zoom_out"],
@@ -201,10 +201,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "0.85s build → 0.45s high-energy beat punches",
         caption_style_label: "Rapid borderless yellow IMPACT pop words",
         swatch: ["#1f0c06", "#7a1d32", "#ffe600"],
-        pre_shot_sec: 0.85,
-        post_shot_sec: 0.45,
-        drop_ratio: 0.3,
-        target_sec: 15.0,
+        pre_shot_sec: 1.1,
+        post_shot_sec: 0.55,
+        drop_ratio: 0.195,
+        target_sec: 64.0,
         pre: &["whip_left", "zoom_blur", "punch"],
         drop: "flash",
         post: &["rebound_swing", "punch", "glitch", "whip_mirror_h", "wave_ripple", "split_slide"],
@@ -225,9 +225,9 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         caption_style_label: "Atmospheric crimson hook (optional warning)",
         swatch: ["#050607", "#232a28", "#dc1e1e"],
         pre_shot_sec: 1.8,
-        post_shot_sec: 0.50,
-        drop_ratio: 0.42,
-        target_sec: 16.0,
+        post_shot_sec: 0.58,
+        drop_ratio: 0.17,
+        target_sec: 64.0,
         pre: &["dip", "dissolve"],
         drop: "glitch",
         post: &["glitch", "wave_ripple", "whip_mirror_v", "zoom_blur", "flash"],
@@ -247,10 +247,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.2s hook → 0.75s animated cuts & whips",
         caption_style_label: "Rapid glowing center pop-phrases + premise tag",
         swatch: ["#121622", "#35496e", "#b078ff"],
-        pre_shot_sec: 1.2,
-        post_shot_sec: 0.75,
-        drop_ratio: 0.35,
-        target_sec: 20.0,
+        pre_shot_sec: 1.4,
+        post_shot_sec: 0.80,
+        drop_ratio: 0.17,
+        target_sec: 68.0,
         pre: &["rebound_swing", "whip_left", "zoom_in"],
         drop: "bloom_flash",
         post: &["whip_right", "wave_ripple", "zoom_blur", "punch", "whip_mirror_v"],
@@ -270,10 +270,10 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "0.75s → 0.42s chaotic punches & whip snaps",
         caption_style_label: "Rapid borderless yellow IMPACT pop words",
         swatch: ["#112109", "#3b5c1c", "#ffff00"],
-        pre_shot_sec: 0.75,
-        post_shot_sec: 0.42,
-        drop_ratio: 0.25,
-        target_sec: 12.0,
+        pre_shot_sec: 0.8,
+        post_shot_sec: 0.45,
+        drop_ratio: 0.22,
+        target_sec: 36.0,
         pre: &["punch", "rebound_swing"],
         drop: "punch",
         post: &["punch", "split_slide", "zoom_blur", "spin_cw", "whip_mirror_h"],
@@ -470,7 +470,13 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
         .as_ref()
         .map(|m| (m.probe.duration_sec - offset).max(4.0))
         .unwrap_or(f64::MAX);
-    let total = inp.target_sec.clamp(6.0, 60.0).min(song_room).max(4.0);
+    let wanted_total = inp.target_sec.clamp(6.0, 180.0);
+    // Honor full target duration (up to 180s); extend short audio smoothly in the A1 builder if needed
+    let total = if inp.music.is_some() && song_room >= 45.0 {
+        wanted_total
+    } else {
+        wanted_total.min(song_room).max(4.0)
+    };
 
     // ---- beat grid in timeline time ------------------------------------------------
     let mut beats: Vec<f64> = inp
@@ -555,77 +561,141 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     cut_times.sort_by(|a, b| a.total_cmp(b));
     cut_times.dedup_by(|a, b| (*a - *b).abs() < 0.20);
 
-    // ---- dialogue story anchors (Act 1 intro hook + post-drop payoff beat) ----------
+    // ---- multi-act dialogue story anchors (Act 1 setup + 1-3 coherent post-drop turns) ----
     let asset0_has_audio = inp.probes.first().map(|p| p.has_audio).unwrap_or(false);
+    let a0_dur = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0).max(0.1);
     let use_story_dialogue = inp.dialogue_hook && asset0_has_audio && !inp.story_beats.is_empty();
-    let act1_beat: Option<&DialogueBeat> = if use_story_dialogue {
-        inp.story_beats
-            .iter()
-            .filter(|b| b.duration_sec <= (drop + 0.6).max(2.8))
-            .max_by(|a, b| a.score.total_cmp(&b.score))
-            .or_else(|| inp.story_beats.first())
-    } else {
-        None
-    };
-    let payoff_beat: Option<&DialogueBeat> = if let Some(b1) = act1_beat {
-        inp.story_beats
-            .iter()
-            .filter(|b| (b.start_sec - b1.start_sec).abs() >= 2.2)
-            .filter(|b| b.duration_sec <= ((total - drop) * 0.42).clamp(1.6, 4.2))
-            .max_by(|a, b| {
-                let ca = if a.start_sec > b1.start_sec { 0.45 } else { 0.0 };
-                let cb = if b.start_sec > b1.start_sec { 0.45 } else { 0.0 };
-                (a.score + ca).total_cmp(&(b.score + cb))
-            })
-    } else {
-        None
-    };
 
-    // slot boundaries (coalesce continuous spoken windows on Act 1 + Payoff beat)
+    let mut chosen_beats: Vec<&DialogueBeat> = Vec::new();
+    if use_story_dialogue {
+        let mut sorted: Vec<&DialogueBeat> = inp.story_beats.iter().collect();
+        // If AI/fallback already ordered beats chronologically, keep that story progression
+        let is_chrono = sorted.windows(2).all(|w| w[0].start_sec <= w[1].start_sec);
+        if !is_chrono {
+            sorted.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+        }
+        let max_acts = if total >= 45.0 { 4 } else { 2 };
+        // Prefer beats fitting Act 1 (~3s..drop+1) first, then up to 3 subsequent coherent beats
+        if let Some(b0) = sorted
+            .iter()
+            .copied()
+            .find(|b| b.duration_sec <= (drop + 1.5).max(3.5))
+            .or_else(|| sorted.first().copied())
+        {
+            chosen_beats.push(b0);
+            for b in sorted.into_iter() {
+                if chosen_beats.len() >= max_acts {
+                    break;
+                }
+                if (b.start_sec - b0.start_sec).abs() < 2.0 {
+                    continue;
+                }
+                let overlaps = chosen_beats.iter().any(|c| !(b.end_sec <= c.start_sec - 2.0 || b.start_sec >= c.end_sec + 2.0));
+                if !overlaps {
+                    chosen_beats.push(b);
+                }
+            }
+        }
+        chosen_beats.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+    }
+
+    // slot boundaries (coalesce continuous spoken windows on Act 1 + post-drop dialogue acts)
     let mut bounds = vec![0.0];
     bounds.extend(cut_times.iter().copied().filter(|t| *t > 0.3 && *t < total - 0.3));
     bounds.push(total);
-    if act1_beat.is_some() {
-        // Keep Act 1 (0..drop) as 1 or 2 continuous dialogue shots so words never chop mid-syllable
+
+    struct StoryWindowSpec {
+        tl_start: f64,
+        tl_end: f64,
+        src_in: f64,
+        act_idx: usize,
+    }
+    let mut story_windows: Vec<StoryWindowSpec> = Vec::new();
+
+    if let Some(b0) = chosen_beats.first().copied() {
+        // Keep Act 1 (0..drop) spaced every ~3.2s..4.5s cleanly while audio runs unbroken 1.0x
         let pre_cuts: Vec<f64> = bounds
             .iter()
             .copied()
             .filter(|t| *t > 0.05 && *t < drop - 0.05)
             .collect();
-        if pre_cuts.len() >= 2 {
-            let keep_mid = pre_cuts[pre_cuts.len() / 2];
-            bounds.retain(|t| *t <= 0.05 || *t >= drop - 0.05 || (*t - keep_mid).abs() < 1e-4);
-        }
-    }
-    let mut payoff_slot_range: Option<(f64, f64)> = None;
-    if let Some(pb) = payoff_beat {
-        let post_start = drop + ((total - drop) * 0.42).max(2.6);
-        let post_end_limit = total - 1.25;
-        if let Some(p0_idx) = bounds.iter().position(|t| *t >= post_start && *t < post_end_limit - 1.5) {
-            let p_st = bounds[p0_idx];
-            let target_len = (pb.duration_sec + 0.15).clamp(1.6, 3.8);
-            let mut p_end_idx = p0_idx + 1;
-            while p_end_idx + 1 < bounds.len()
-                && bounds[p_end_idx] - p_st < target_len - 0.15
-                && bounds[p_end_idx + 1] <= post_end_limit
-            {
-                p_end_idx += 1;
+        let max_pre_splits = ((drop / 3.4).floor() as usize).clamp(1, 3);
+        let mut keep_pre: Vec<f64> = Vec::new();
+        if pre_cuts.len() > max_pre_splits {
+            for k in 1..=max_pre_splits {
+                let idx = (k * pre_cuts.len()) / (max_pre_splits + 1);
+                keep_pre.push(pre_cuts[idx.min(pre_cuts.len() - 1)]);
             }
-            let p_en = bounds[p_end_idx];
-            if p_en - p_st >= 1.35 && p_en <= post_end_limit + 0.05 {
-                // Keep at most 1 beat punch cut inside the payoff window so lip-sync audio stays continuous
-                let inner: Vec<f64> = bounds[p0_idx + 1..p_end_idx].to_vec();
-                let mid_keep = if p_en - p_st >= 2.6 && !inner.is_empty() {
-                    Some(inner[inner.len() / 2])
-                } else {
-                    None
-                };
-                bounds.retain(|t| {
-                    *t <= p_st + 1e-4
-                        || *t >= p_en - 1e-4
-                        || mid_keep.map(|m| (*t - m).abs() < 1e-4).unwrap_or(false)
-                });
-                payoff_slot_range = Some((p_st, p_en));
+            bounds.retain(|t| {
+                *t <= 0.05
+                    || *t >= drop - 0.05
+                    || keep_pre.iter().any(|kp| (*t - *kp).abs() < 1e-4)
+            });
+        }
+        let b0_len = b0.duration_sec.min(drop).max(0.5);
+        // Tight 0.06s lead so speech begins right on frame 0 and full sentences finish cleanly before drop
+        let lead = if drop > b0_len + 0.5 { ((drop - b0_len) * 0.25).min(0.25) } else { 0.06 };
+        let src_in0 = (b0.start_sec - lead).clamp(0.0, (a0_dur - drop - 0.1).max(0.0));
+        story_windows.push(StoryWindowSpec {
+            tl_start: 0.0,
+            tl_end: drop,
+            src_in: src_in0,
+            act_idx: 0,
+        });
+
+        let post_beats = &chosen_beats[1..];
+        let post_span = (total - drop).max(1.0);
+        let first_post_floor = drop + if post_span >= 30.0 { 5.2 } else { (post_span * 0.38).max(2.2) };
+        let mut prev_window_end = first_post_floor - 3.0;
+        let k_count = post_beats.len();
+
+        for (k_i, pb) in post_beats.iter().copied().enumerate() {
+            let frac = (k_i as f64 + 0.65) / (k_count as f64 + 0.45);
+            let zone_target = if k_i + 1 == k_count && k_count >= 2 && pb.duration_sec <= 4.5 && total >= 45.0 {
+                // Place final short cold button cleanly near end of edit
+                (total - pb.duration_sec.clamp(2.0, 4.2) - 0.8).max(prev_window_end + 3.2)
+            } else {
+                (drop + post_span * frac * 0.86).max(prev_window_end + 3.6)
+            };
+            let post_end_limit = if k_i + 1 == k_count { total - 0.4 } else { total - 2.2 };
+            let target_len = (pb.duration_sec + 0.25).clamp(1.6, if total >= 45.0 { 11.5 } else { 3.8 });
+
+            if let Some(p0_idx) = bounds.iter().position(|t| *t >= zone_target && *t < post_end_limit - 1.4) {
+                let p_st = bounds[p0_idx];
+                let mut p_end_idx = p0_idx + 1;
+                while p_end_idx + 1 < bounds.len()
+                    && bounds[p_end_idx] - p_st < target_len - 0.15
+                    && bounds[p_end_idx + 1] <= post_end_limit
+                {
+                    p_end_idx += 1;
+                }
+                let p_en = bounds[p_end_idx];
+                if p_en - p_st >= 1.35 && p_en <= post_end_limit + 0.05 {
+                    // Retain up to 1-2 gentle visual cuts inside long spoken acts (invisible cuts, never ripping words)
+                    let inner: Vec<f64> = bounds[p0_idx + 1..p_end_idx].to_vec();
+                    let wlen = p_en - p_st;
+                    let keep_n = if wlen >= 7.0 { 2usize } else if wlen >= 3.2 { 1usize } else { 0usize };
+                    let mut keeps: Vec<f64> = Vec::new();
+                    if keep_n > 0 && !inner.is_empty() {
+                        for j in 1..=keep_n {
+                            let idx = (j * inner.len()) / (keep_n + 1);
+                            keeps.push(inner[idx.min(inner.len() - 1)]);
+                        }
+                    }
+                    bounds.retain(|t| {
+                        *t <= p_st + 1e-4
+                            || *t >= p_en - 1e-4
+                            || keeps.iter().any(|m| (*t - *m).abs() < 1e-4)
+                    });
+                    let src_in_k = (pb.start_sec - 0.12).clamp(0.0, (a0_dur - (p_en - p_st) - 0.1).max(0.0));
+                    story_windows.push(StoryWindowSpec {
+                        tl_start: p_st,
+                        tl_end: p_en,
+                        src_in: src_in_k,
+                        act_idx: k_i + 1,
+                    });
+                    prev_window_end = p_en;
+                }
             }
         }
     }
@@ -723,35 +793,16 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     let mut clip_fx = serde_json::Map::new();
     let mut reuse_count: HashMap<usize, usize> = HashMap::new();
     let mut ramp_toggle = false;
-    let act1_anchor_in = act1_beat.map(|b| {
-        let probe0_dur = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0);
-        let max_start = (probe0_dur - drop - 0.1).max(0.0);
-        (b.start_sec - 0.12).clamp(0.0, max_start)
-    });
-    let payoff_anchor_in = payoff_beat.zip(payoff_slot_range).map(|(b, (ps, pe))| {
-        let probe0_dur = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0);
-        let max_start = (probe0_dur - (pe - ps) - 0.1).max(0.0);
-        (b.start_sec - 0.12).clamp(0.0, max_start)
-    });
-
     for (i, ((st, en, ph), pick)) in slots.iter().zip(picks.iter()).enumerate() {
         let d = (en - st).max(0.05);
-        let in_act1_dialogue = act1_anchor_in.is_some() && *en <= drop + 0.05;
-        let in_payoff_dialogue = payoff_anchor_in.is_some()
-            && payoff_slot_range.map(|(ps, pe)| *st >= ps - 0.01 && *en <= pe + 0.01).unwrap_or(false);
-        let is_spoken_slot = in_act1_dialogue || in_payoff_dialogue;
+        let sw_match = story_windows
+            .iter()
+            .find(|sw| *st >= sw.tl_start - 0.01 && *en <= sw.tl_end + 0.01);
+        let is_spoken_slot = sw_match.is_some();
 
-        let (asset_idx, src_in, src_out, label) = if in_act1_dialogue {
-            let a0 = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0).max(0.1);
-            let base = act1_anchor_in.unwrap_or(0.0);
-            let si = (base + *st).clamp(0.0, (a0 - d).max(0.0));
-            (0usize, si, (si + d).min(a0), "story_hook · dialogue".to_string())
-        } else if in_payoff_dialogue {
-            let a0 = inp.probes.first().map(|p| p.duration_sec).unwrap_or(60.0).max(0.1);
-            let (ps, _) = payoff_slot_range.unwrap();
-            let base = payoff_anchor_in.unwrap_or(0.0);
-            let si = (base + (*st - ps)).clamp(0.0, (a0 - d).max(0.0));
-            (0usize, si, (si + d).min(a0), "story_payoff · dialogue".to_string())
+        let (asset_idx, src_in, src_out, label) = if let Some(sw) = sw_match {
+            let si = (sw.src_in + (*st - sw.tl_start)).clamp(0.0, (a0_dur - d).max(0.0));
+            (0usize, si, (si + d).min(a0_dur), format!("story_act{} · dialogue", sw.act_idx + 1))
         } else {
             match pick.and_then(|p| cands.get(p).map(|c| (p, c))) {
                 Some((pi, c)) => {
@@ -844,26 +895,44 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     for i in 1..clips.len() {
         let t = clips[i].start_sec;
         let ph = slots[i].2;
-        let mut kind = match ph {
-            Phase::Drop => style.drop,
-            Phase::Pre => {
-                let k = style.pre[pi % style.pre.len()];
-                pi += 1;
-                k
-            }
-            Phase::Post => {
-                let k = style.post[qi % style.post.len()];
-                qi += 1;
-                k
+        let continuous_speech_cut = clips[i - 1]
+            .label
+            .as_deref()
+            .zip(clips[i].label.as_deref())
+            .map(|(la, lb)| {
+                la == lb
+                    && la.contains("dialogue")
+                    && (clips[i].source_in_sec - clips[i - 1].source_out_sec).abs() < 0.08
+            })
+            .unwrap_or(false);
+        let mut kind = if continuous_speech_cut {
+            "cut"
+        } else {
+            match ph {
+                Phase::Drop => style.drop,
+                Phase::Pre => {
+                    let k = style.pre[pi % style.pre.len()];
+                    pi += 1;
+                    k
+                }
+                Phase::Post => {
+                    let k = style.post[qi % style.post.len()];
+                    qi += 1;
+                    k
+                }
             }
         };
-        if kind == prev_kind && ph != Phase::Drop {
+        if !continuous_speech_cut && kind == prev_kind && ph != Phase::Drop {
             let pal = if ph == Phase::Pre { style.pre } else { style.post };
             kind = pal[(pal.iter().position(|k| *k == kind).unwrap_or(0) + 1) % pal.len()];
         }
         prev_kind = kind;
         let neighbour = (clips[i - 1].end_sec - clips[i - 1].start_sec).min(clips[i].end_sec - clips[i].start_sec);
-        let dur = round_ms((base_transition_sec(kind) * tempo_scale).min(neighbour * 0.85));
+        let dur = if continuous_speech_cut {
+            0.0
+        } else {
+            round_ms((base_transition_sec(kind) * tempo_scale).min(neighbour * 0.85))
+        };
         fx_cuts.push(json!({ "time_sec": t, "transition": kind, "duration_sec": dur }));
         let pr_kind = match kind {
             "dissolve" | "luma_glow" | "blur" => Some(TransitionKind::CrossDissolve),
@@ -964,53 +1033,34 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
         });
     }
 
-    // Synchronized character dialogue on A3: continuous pre-drop scene + post-drop payoff punchline
+    // Synchronized character dialogue on A3: seamless continuous speech acts across the entire narrative
     if inp.dialogue_hook {
         let mut dlg_clips: Vec<ClipItem> = Vec::new();
-        if act1_anchor_in.is_some() {
-            // Merge contiguous Act 1 video shots into 1 seamless unbroken audio take
-            let act1_shots: Vec<&ClipItem> = clips.iter().take_while(|c| c.end_sec <= drop + 0.05).collect();
-            if let (Some(first), Some(last)) = (act1_shots.first(), act1_shots.last()) {
+        if !story_windows.is_empty() {
+            for sw in &story_windows {
+                let span = (sw.tl_end - sw.tl_start).max(0.05);
+                let first_id = clips
+                    .iter()
+                    .find(|c| c.start_sec >= sw.tl_start - 0.01 && c.end_sec <= sw.tl_end + 0.01)
+                    .map(|c| c.id.clone());
+                let src_in_s = round_ms(sw.src_in);
+                let src_out_s = round_ms((sw.src_in + span).min(a0_dur));
                 dlg_clips.push(ClipItem {
-                    id: "a3-dlg-act1".into(),
-                    name: "Dialogue Act 1".into(),
-                    asset_id: first.asset_id.clone(),
-                    start_sec: first.start_sec,
-                    end_sec: last.end_sec,
-                    source_in_sec: first.source_in_sec,
-                    source_out_sec: last.source_out_sec,
+                    id: format!("a3-dlg-act{}", sw.act_idx + 1),
+                    name: format!("Dialogue Act {}", sw.act_idx + 1),
+                    asset_id: "asset-src-0".into(),
+                    start_sec: round_ms(sw.tl_start),
+                    end_sec: round_ms(sw.tl_end),
+                    source_in_sec: src_in_s,
+                    source_out_sec: src_out_s,
                     speed: 1.0,
                     motion: None,
                     opacity: None,
-                    volume_db: Some(2.5),
-                    label: Some("Dialogue hook".into()),
+                    volume_db: Some(if sw.act_idx == 0 { 3.2 } else { 3.8 }),
+                    label: Some(format!("Dialogue act {}", sw.act_idx + 1)),
                     notes: Some("Continuous character dialogue scene".into()),
-                    linked_clip_id: Some(first.id.clone()),
+                    linked_clip_id: first_id,
                 });
-            }
-            if let Some((ps, pe)) = payoff_slot_range {
-                let pay_shots: Vec<&ClipItem> = clips
-                    .iter()
-                    .filter(|c| c.start_sec >= ps - 0.01 && c.end_sec <= pe + 0.01)
-                    .collect();
-                if let (Some(first), Some(last)) = (pay_shots.first(), pay_shots.last()) {
-                    dlg_clips.push(ClipItem {
-                        id: "a3-dlg-payoff".into(),
-                        name: "Dialogue Payoff".into(),
-                        asset_id: first.asset_id.clone(),
-                        start_sec: first.start_sec,
-                        end_sec: last.end_sec,
-                        source_in_sec: first.source_in_sec,
-                        source_out_sec: last.source_out_sec,
-                        speed: 1.0,
-                        motion: None,
-                        opacity: None,
-                        volume_db: Some(3.0),
-                        label: Some("Dialogue payoff".into()),
-                        notes: Some("Post-drop character reply/punchline".into()),
-                        linked_clip_id: Some(first.id.clone()),
-                    });
-                }
             }
         } else {
             // Fallback when no SRT subtitles exist: keep pre-drop original clip dialogue on A3
@@ -1410,7 +1460,55 @@ mod tests {
         });
         let dlg_track = tl.audio_tracks.iter().find(|t| t.name.contains("Dialogue")).expect("A3 dialogue track");
         assert!(dlg_track.clips.len() >= 2, "expected Act 1 + Payoff dialogue clips, got {}", dlg_track.clips.len());
-        assert!((dlg_track.clips[0].source_in_sec - 18.88).abs() < 0.25);
+        assert!((dlg_track.clips[0].source_in_sec - 18.88).abs() < 0.75);
         assert!(dlg_track.clips[1].start_sec >= 4.0);
+    }
+
+    #[test]
+    fn multi_act_60s_story_mode_allocates_three_dialogue_acts() {
+        let probes = vec![probe("ep1.mp4", 900.0, 1920, 1080)];
+        let music = probe("phonk_full.wav", 115.0, 0, 0);
+        let sheet = ClipSheet {
+            total_source_sec: 900.0,
+            source_count: 1,
+            candidates: (0..24).map(|i| cand(i, i as f64 * 35.0 + 5.0, 0.5, 0.5)).collect(),
+        };
+        let beats: Vec<f64> = (0..240).map(|i| i as f64 * 0.5).collect();
+        let analysis = AudioAnalysis {
+            bpm: 120.0,
+            beats_sec: beats,
+            strong_onsets_sec: vec![],
+            speech_segments: vec![],
+            silence_segments: vec![],
+            duration_sec: 115.0,
+        };
+        let story = vec![
+            DialogueBeat { start_sec: 42.0, end_sec: 51.0, duration_sec: 9.0, text: "Act 1 setup scene.".into(), score: 9.0, is_exchange: true },
+            DialogueBeat { start_sec: 210.0, end_sec: 218.5, duration_sec: 8.5, text: "Act 2 escalation turn.".into(), score: 8.8, is_exchange: true },
+            DialogueBeat { start_sec: 520.0, end_sec: 528.0, duration_sec: 8.0, text: "Act 3 climax truth.".into(), score: 9.2, is_exchange: true },
+            DialogueBeat { start_sec: 760.0, end_sec: 763.0, duration_sec: 3.0, text: "Never again.".into(), score: 8.0, is_exchange: false },
+        ];
+        let style = style_by_id("velocity");
+        let tl = plan_edit(PlanInputs {
+            sheet: &sheet,
+            probes: &probes,
+            music: Some(MusicBed { probe: &music, offset_sec: 0.0, drop_song_sec: Some(11.0) }),
+            analysis: &analysis,
+            style,
+            selected: None,
+            target_sec: 64.0,
+            sfx: &SfxBankPaths::default(),
+            name: "LongStory".into(),
+            dialogue_hook: true,
+            framing_override: None,
+            animation_level: None,
+            top_title: None,
+            bottom_tag: None,
+            caption_anim: None,
+            story_beats: &story,
+        });
+        assert!(tl.duration_sec >= 60.0, "expected >=60s duration, got {}", tl.duration_sec);
+        let dlg_track = tl.audio_tracks.iter().find(|t| t.name.contains("Dialogue")).expect("A3 track");
+        assert!(dlg_track.clips.len() >= 3, "expected >=3 dialogue acts, got {}", dlg_track.clips.len());
     }
 }

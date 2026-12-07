@@ -1278,6 +1278,7 @@ def build_ffmpeg_audio_args(
     music_labels: List[str] = []
     dlg_labels: List[str] = []
     sfx_labels: List[str] = []
+    dlg_windows: List[Tuple[float, float]] = []
     for idx, ev in enumerate(events):
         in_idx = path_to_input_idx[ev.path]
         if path_use_counts[ev.path] > 1:
@@ -1295,7 +1296,9 @@ def build_ffmpeg_audio_args(
         if ev.role == "dialogue":
             # Clean spoken clarity: roll off low rumble and bring dialogue level up clearly
             chain.append("highpass=f=85")
-            chain.append("acompressor=threshold=-16dB:ratio=2.5:attack=10:release=140:makeup=1.5")
+            chain.append("acompressor=threshold=-16dB:ratio=2.5:attack=10:release=140:makeup=1.8")
+            win_len = (ev.src_out - ev.src_in) if (ev.src_in is not None and ev.src_out is not None) else 4.0
+            dlg_windows.append((max(0.0, ev.start_sec - 0.12), min(total_dur, ev.start_sec + win_len + 0.12)))
         if abs(ev.volume_db) > 0.05:
             chain.append(f"volume={ev.volume_db:.2f}dB")
         delay_ms = int(round(ev.start_sec * 1000.0))
@@ -1320,7 +1323,11 @@ def build_ffmpeg_audio_args(
                 f"{''.join(music_labels)}amix=inputs={len(music_labels)}:duration=longest:dropout_transition=0:normalize=0[mus_raw]"
             )
             mus_src = "[mus_raw]"
-        filter_parts.append(f"{mus_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f}[mus_pad]")
+        duck_expr = "+".join(f"between(t,{st:.3f},{en:.3f})" for (st, en) in dlg_windows) or "0"
+        filter_parts.append(
+            f"{mus_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
+            f"volume='if({duck_expr},0.32,1.0)':eval=frame[mus_pad]"
+        )
 
         if len(dlg_labels) == 1:
             dlg_src = dlg_labels[0]
@@ -1332,9 +1339,9 @@ def build_ffmpeg_audio_args(
         filter_parts.append(
             f"{dlg_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},asplit=2[dlg_sc][dlg_mix]"
         )
-        # Sidechain-duck the music bed whenever character dialogue speaks, then swell right back on the beat
+        # Additional transient sidechain compression over already-notched music so words stay crisp
         filter_parts.append(
-            "[mus_pad][dlg_sc]sidechaincompress=threshold=0.018:ratio=7:attack=35:release=260:makeup=1.0[mus_ducked]"
+            "[mus_pad][dlg_sc]sidechaincompress=threshold=0.015:ratio=6:attack=35:release=260:makeup=1.0[mus_ducked]"
         )
         final_mix_inputs.extend(["[mus_ducked]", "[dlg_mix]"])
         final_mix_inputs.extend(sfx_labels)

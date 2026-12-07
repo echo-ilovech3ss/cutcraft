@@ -3,56 +3,56 @@
     "file": "phonk_velocity.wav",
     "title": "REVENGE (Super Slowed) - Viral Phonk",
     "bpm": 123.0,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 61
+    "drop_sec": 12.5,
+    "duration_sec": 117.0,
+    "beats_count": 226
   },
   "hype_phonk": {
     "file": "hype_phonk.wav",
-    "title": "MATADORA - Bass Boosted Viral Phonk",
-    "bpm": 129.2,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 65
+    "title": "Epical Drums - Dark Bass Action",
+    "bpm": 143.6,
+    "drop_sec": 12.5,
+    "duration_sec": 105.0,
+    "beats_count": 217
   },
   "cinema_epic": {
     "file": "cinema_epic.wav",
-    "title": "Shell Ghost - Epic Tension Trailer",
-    "bpm": 143.6,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 72
+    "title": "Breakthrough - Epic Tension Trailer",
+    "bpm": 184.6,
+    "drop_sec": 12.5,
+    "duration_sec": 98.0,
+    "beats_count": 254
   },
   "dark_psych": {
     "file": "dark_psych.wav",
     "title": "Silent Descent - Dark Atmospheric Suspense",
     "bpm": 136.0,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 33
+    "drop_sec": 12.5,
+    "duration_sec": 112.0,
+    "beats_count": 261
   },
   "lofi_aesthetic": {
     "file": "lofi_aesthetic.wav",
     "title": "Hazy After Hours - Dreamy Aesthetic Beat",
     "bpm": 123.0,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 60
+    "drop_sec": 12.5,
+    "duration_sec": 112.0,
+    "beats_count": 220
   },
   "horror_dread": {
     "file": "horror_dread.wav",
     "title": "Fright Night - Horror Tension",
     "bpm": 92.3,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 47
+    "drop_sec": 12.5,
+    "duration_sec": 100.0,
+    "beats_count": 145
   },
   "anime_overdrive": {
     "file": "anime_overdrive.wav",
     "title": "XCOOL - Aggressive Drift Phonk",
     "bpm": 103.4,
-    "drop_sec": 4.0,
-    "duration_sec": 30.0,
-    "beats_count": 49
+    "drop_sec": 6.5,
+    "duration_sec": 110.0,
+    "beats_count": 191
   }
 }

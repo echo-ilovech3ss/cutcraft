@@ -604,10 +604,61 @@ fn score_dialogue_text(text: &str, dur_sec: f64, is_exchange: bool) -> f64 {
 /// or 2-3 turn back-and-forth character exchanges that never cross highlight stitch cuts),
 /// returning diversity-spaced spoken beats ready for Act 1 hooks and post-drop payoff replies.
 pub fn extract_story_beats(lines: &[TimedLine], asset_dur: f64, max_beats: usize) -> Vec<DialogueBeat> {
-    if lines.is_empty() || max_beats == 0 {
-        return Vec::new();
+    extract_coherent_story_arc(lines, asset_dur, max_beats)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DialogueScene {
+    pub scene_id: usize,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub lines: Vec<TimedLine>,
+    pub drama_score: f64,
+}
+
+fn starts_complete_sentence(raw: &str, cleaned: &str) -> bool {
+    let t = cleaned.trim();
+    let Some(first) = t.chars().next() else {
+        return false;
+    };
+    if t.starts_with("...") || raw.trim_start().starts_with("...") {
+        return false;
     }
-    let cleaned: Vec<(f64, f64, String, bool)> = lines
+    if first.is_lowercase() {
+        return false;
+    }
+    // Reject dangling reply-only starts like "Don't." / "Well, I mean" unless full exchange follows
+    let low = t.to_ascii_lowercase();
+    if low.starts_with("well, i mean") || low.starts_with("or ") || low.starts_with("because ") {
+        return false;
+    }
+    true
+}
+
+fn ends_complete_sentence(cleaned: &str) -> bool {
+    let t = cleaned.trim_end();
+    t.ends_with('.')
+        || t.ends_with('?')
+        || t.ends_with('!')
+        || t.ends_with(".\"")
+        || t.ends_with("?\"")
+        || t.ends_with("!\"")
+}
+
+fn mundane_penalty(text: &str) -> f64 {
+    let low = text.to_ascii_lowercase();
+    const MUNDANE: &[&str] = &[
+        "football", "jeans", "creamer", "sandwich", "pizza", "breakfast", "bacon",
+        "menu", "stoked", "bucks", "hundred thousand", "insurance", "owe me this",
+        "good morning", "check it out", "drop me off",
+    ];
+    MUNDANE.iter().filter(|m| low.contains(*m)).count() as f64 * 4.5
+}
+
+/// Groups chronological SRT cues (gap <= 3.0s, skipping stitch boundaries & stage directions)
+/// into cohesive story scenes so an AI Director or deterministic fallback can pick continuous arcs.
+pub fn build_dialogue_scenes(lines: &[TimedLine], asset_dur: f64) -> Vec<DialogueScene> {
+    let cleaned: Vec<TimedLine> = lines
         .iter()
         .filter_map(|l| {
             if is_stage_direction(&l.text) {
@@ -618,11 +669,17 @@ pub fn extract_story_beats(lines: &[TimedLine], asset_dur: f64, max_beats: usize
                 return None;
             }
             let end_clamped = if asset_dur > 0.5 { l.end_sec.min(asset_dur) } else { l.end_sec };
-            if end_clamped <= l.start_sec + 0.35 {
+            if asset_dur > 10.0 && l.end_sec > asset_dur - 1.2 {
                 return None;
             }
-            let multi_turn = l.text.contains("\n-") || l.text.trim_start().starts_with('-');
-            Some((l.start_sec, end_clamped, disp, multi_turn))
+            if end_clamped <= l.start_sec + 0.25 {
+                return None;
+            }
+            Some(TimedLine {
+                start_sec: round3(l.start_sec),
+                end_sec: round3(end_clamped),
+                text: disp,
+            })
         })
         .collect();
 
@@ -630,53 +687,161 @@ pub fn extract_story_beats(lines: &[TimedLine], asset_dur: f64, max_beats: usize
         return Vec::new();
     }
 
+    let mut scenes: Vec<DialogueScene> = Vec::new();
+    let mut cur_lines: Vec<TimedLine> = Vec::new();
+    for line in cleaned {
+        let should_break = if let Some(prev) = cur_lines.last() {
+            (line.start_sec - prev.end_sec) > 3.2
+                || is_stitch_boundary(prev.end_sec)
+                || is_stitch_boundary(line.start_sec)
+                || (line.end_sec - cur_lines[0].start_sec) > 55.0
+        } else {
+            false
+        };
+        if should_break && !cur_lines.is_empty() {
+            let st = cur_lines.first().unwrap().start_sec;
+            let en = cur_lines.last().unwrap().end_sec;
+            let combined = cur_lines.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" ");
+            let sc = score_dialogue_text(&combined, (en - st).min(4.8), cur_lines.len() >= 2)
+                - mundane_penalty(&combined)
+                + (cur_lines.len().min(6) as f64) * 0.45;
+            scenes.push(DialogueScene {
+                scene_id: scenes.len(),
+                start_sec: st,
+                end_sec: en,
+                lines: std::mem::take(&mut cur_lines),
+                drama_score: sc,
+            });
+        }
+        cur_lines.push(line);
+    }
+    if !cur_lines.is_empty() {
+        let st = cur_lines.first().unwrap().start_sec;
+        let en = cur_lines.last().unwrap().end_sec;
+        let combined = cur_lines.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" ");
+        let sc = score_dialogue_text(&combined, (en - st).min(4.8), cur_lines.len() >= 2)
+            - mundane_penalty(&combined)
+            + (cur_lines.len().min(6) as f64) * 0.45;
+        scenes.push(DialogueScene {
+            scene_id: scenes.len(),
+            start_sec: st,
+            end_sec: en,
+            lines: cur_lines,
+            drama_score: sc,
+        });
+    }
+    scenes
+}
+
+/// Formats top chronological dialogue scenes as a compact `[start-end] text` script for the LLM Director.
+pub fn format_story_scenes_for_director(lines: &[TimedLine], asset_dur: f64, max_chars: usize) -> String {
+    let mut scenes = build_dialogue_scenes(lines, asset_dur);
+    if scenes.is_empty() {
+        return String::new();
+    }
+    // Keep highest-drama scenes while preserving chronological order for narrative coherence
+    if scenes.len() > 14 {
+        let mut by_score: Vec<(usize, f64)> = scenes.iter().enumerate().map(|(i, s)| (i, s.drama_score)).collect();
+        by_score.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let keep: HashSet<usize> = by_score.into_iter().take(14).map(|(i, _)| i).collect();
+        let mut idx = 0usize;
+        scenes.retain(|_| {
+            let ok = keep.contains(&idx);
+            idx += 1;
+            ok
+        });
+    }
+
+    let mut out = String::from("SCENE_SCRIPT (chronological scene lines [start-end]):\n");
+    for sc in scenes {
+        let hdr = format!("-- SCENE {:.1}-{:.1}s --\n", sc.start_sec, sc.end_sec);
+        if out.len() + hdr.len() >= max_chars {
+            break;
+        }
+        out.push_str(&hdr);
+        for l in &sc.lines {
+            let row = format!("[{:.1}-{:.1}] {}\n", l.start_sec, l.end_sec, l.text);
+            if out.len() + row.len() >= max_chars {
+                return out;
+            }
+            out.push_str(&row);
+        }
+    }
+    out
+}
+
+/// Deterministic coherent story-arc selector: picks 3-4 sentence-complete, chronologically ordered
+/// spoken beats (3.5s-11.5s each) from continuous scenes while filtering mundane off-topic chatter.
+pub fn extract_coherent_story_arc(lines: &[TimedLine], asset_dur: f64, max_beats: usize) -> Vec<DialogueBeat> {
+    if lines.is_empty() || max_beats == 0 {
+        return Vec::new();
+    }
+    let scenes = build_dialogue_scenes(lines, asset_dur);
     let mut pool: Vec<DialogueBeat> = Vec::new();
-    for i in 0..cleaned.len() {
-        let (st, en0, txt0, ex0) = &cleaned[i];
-        let d0 = en0 - st;
-        if d0 >= 1.1 {
-            let s0 = score_dialogue_text(txt0, d0, *ex0);
-            if s0 > 1.0 {
-                pool.push(DialogueBeat {
-                    start_sec: round3(*st),
-                    end_sec: round3(*en0),
-                    duration_sec: round3(d0),
-                    text: txt0.clone(),
-                    score: s0,
-                    is_exchange: *ex0,
-                });
+
+    for sc in &scenes {
+        let n = sc.lines.len();
+        for i in 0..n {
+            let first = &sc.lines[i];
+            if !starts_complete_sentence(&first.text, &first.text) {
+                continue;
+            }
+            let mut combined = first.text.clone();
+            let st = first.start_sec;
+            for j in i..(i + 6).min(n) {
+                if j > i {
+                    let prev = &sc.lines[j - 1];
+                    let nxt = &sc.lines[j];
+                    if (nxt.start_sec - prev.end_sec) > 1.65 {
+                        break;
+                    }
+                    combined.push(' ');
+                    combined.push_str(&nxt.text);
+                }
+                let en = sc.lines[j].end_sec;
+                let dur = en - st;
+                if dur < 2.2 {
+                    continue;
+                }
+                if dur > 12.0 {
+                    break;
+                }
+                let end_ok = ends_complete_sentence(&sc.lines[j].text);
+                let base_sc = score_dialogue_text(&combined, dur.min(4.8), j > i);
+                let complete_bonus = if end_ok { 2.2 } else { -2.5 };
+                let length_bonus = if (3.5..=9.5).contains(&dur) { 2.0 } else { 0.4 };
+                let score = base_sc + complete_bonus + length_bonus - mundane_penalty(&combined);
+                if score > 1.5 {
+                    pool.push(DialogueBeat {
+                        start_sec: round3(st),
+                        end_sec: round3(en),
+                        duration_sec: round3(dur),
+                        text: combined.clone(),
+                        score,
+                        is_exchange: j > i,
+                    });
+                }
             }
         }
-        // Merge up to 3 continuous conversational lines inside the same scene (gap <= 1.05s)
-        let mut combined_txt = txt0.clone();
-        let mut cur_end = *en0;
-        let mut has_ex = *ex0;
-        for j in (i + 1)..(i + 4).min(cleaned.len()) {
-            let (st_n, en_n, txt_n, ex_n) = &cleaned[j];
-            if *st_n - cur_end > 1.05 || is_stitch_boundary(cur_end) || is_stitch_boundary(*st_n) {
-                break;
-            }
-            if *en_n - st > 5.4 {
-                break;
-            }
-            combined_txt.push(' ');
-            combined_txt.push_str(txt_n);
-            if *ex_n || cleaned[j - 1].2.ends_with('?') {
-                has_ex = true;
-            }
-            cur_end = *en_n;
-            let span = cur_end - st;
-            if span >= 1.7 {
-                let sc = score_dialogue_text(&combined_txt, span, has_ex) + 0.55;
-                if sc > 1.5 {
-                    pool.push(DialogueBeat {
-                        start_sec: round3(*st),
-                        end_sec: round3(cur_end),
-                        duration_sec: round3(span),
-                        text: combined_txt.clone(),
-                        score: sc,
-                        is_exchange: has_ex,
-                    });
+    }
+
+    // Fallback to single clean cues if strict sentence-complete windows yielded fewer than 2 beats
+    if pool.len() < 2 {
+        for sc in &scenes {
+            for l in &sc.lines {
+                let d = l.end_sec - l.start_sec;
+                if d >= 1.2 {
+                    let s = score_dialogue_text(&l.text, d.min(4.8), false) - mundane_penalty(&l.text);
+                    if s > 0.5 {
+                        pool.push(DialogueBeat {
+                            start_sec: l.start_sec,
+                            end_sec: l.end_sec,
+                            duration_sec: round3(d),
+                            text: l.text.clone(),
+                            score: s,
+                            is_exchange: false,
+                        });
+                    }
                 }
             }
         }
@@ -691,7 +856,7 @@ pub fn extract_story_beats(lines: &[TimedLine], asset_dur: f64, max_beats: usize
     let mut picked: Vec<DialogueBeat> = Vec::with_capacity(max_beats);
     for cand in pool {
         let overlaps = picked.iter().any(|p| {
-            !(cand.end_sec <= p.start_sec - 2.0 || cand.start_sec >= p.end_sec + 2.0)
+            !(cand.end_sec <= p.start_sec - 4.0 || cand.start_sec >= p.end_sec + 4.0)
         });
         if !overlaps {
             picked.push(cand);
@@ -700,6 +865,8 @@ pub fn extract_story_beats(lines: &[TimedLine], asset_dur: f64, max_beats: usize
             }
         }
     }
+    // Keep top selected story beats in chronological story progression!
+    picked.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
     picked
 }
 

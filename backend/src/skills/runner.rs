@@ -1594,7 +1594,7 @@ async fn run_universal_edit(
     let sheet = if real_videos.is_empty() {
         clip_miner::ClipSheet { total_source_sec: 0.0, source_count: 0, candidates: vec![] }
     } else {
-        let mut sh = clip_miner::mine_hero_clips(&real_videos, 24).await?;
+        let mut sh = clip_miner::mine_hero_clips(&real_videos, 36).await?;
         // candidate asset indices refer to real_videos; remap into video_probes
         for c in &mut sh.candidates {
             let path = &real_videos[c.asset_index].path;
@@ -1622,16 +1622,23 @@ async fn run_universal_edit(
         sheet_images.push(motion_sheet_path.to_string_lossy().to_string());
     }
     let mut compact = clip_miner::compact_shot_sheet_prompt(&sheet);
-    let aligned = subtitles::align_subtitles_to_candidates(&sheet.candidates, &sub_lines);
-    let quotes: Vec<String> = aligned
-        .iter()
-        .enumerate()
-        .filter_map(|(i, q)| q.as_ref().map(|t| format!("#{:02}: \"{}\"", i, t)))
-        .take(10)
-        .collect();
-    if !quotes.is_empty() {
-        compact.push_str("\nDIALOGUE HOOKS:\n");
-        compact.push_str(&quotes.join("\n"));
+    let dur0 = video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0);
+    let script_block = subtitles::format_story_scenes_for_director(&sub_lines, dur0, 3800);
+    if !script_block.is_empty() {
+        compact.push('\n');
+        compact.push_str(&script_block);
+    } else {
+        let aligned = subtitles::align_subtitles_to_candidates(&sheet.candidates, &sub_lines);
+        let quotes: Vec<String> = aligned
+            .iter()
+            .enumerate()
+            .filter_map(|(i, q)| q.as_ref().map(|t| format!("#{:02}: \"{}\"", i, t)))
+            .take(10)
+            .collect();
+        if !quotes.is_empty() {
+            compact.push_str("\nDIALOGUE HOOKS:\n");
+            compact.push_str(&quotes.join("\n"));
+        }
     }
     ctx.update_step(
         "mine",
@@ -1737,7 +1744,7 @@ async fn run_universal_edit(
     let target = target_opt
         .or_else(|| curated.as_ref().and_then(|c| c.target_duration_sec))
         .unwrap_or(style.target_sec)
-        .clamp(6.0, 60.0);
+        .clamp(6.0, 180.0);
     let offset = bed
         .as_ref()
         .map(|b| edit_planner::choose_music_offset(b.duration_sec, drop_song, target, style.drop_ratio))
@@ -1756,11 +1763,40 @@ async fn run_universal_edit(
             music_mode != "beat"
                 && (!sub_lines.is_empty() || video_probes.iter().any(|p| p.has_audio))
         });
-    let story_beats = subtitles::extract_story_beats(
-        &sub_lines,
-        video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0),
-        8,
-    );
+    let mut story_beats: Vec<subtitles::DialogueBeat> = curated
+        .as_ref()
+        .map(|c| {
+            c.story_beats
+                .iter()
+                .filter_map(|sb| {
+                    let st = sb.start_sec.max(0.0);
+                    let max_en = if dur0 > 10.0 { dur0 - 1.2 } else { dur0 };
+                    let en = if dur0 > 0.5 { sb.end_sec.min(max_en) } else { sb.end_sec };
+                    let d = en - st;
+                    if d < 1.8 || d > 15.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
+                        return None;
+                    }
+                    let txt = sub_lines
+                        .iter()
+                        .filter(|l| l.end_sec >= st && l.start_sec <= en)
+                        .map(|l| l.text.trim())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    Some(subtitles::DialogueBeat {
+                        start_sec: st,
+                        end_sec: en,
+                        duration_sec: d,
+                        text: txt,
+                        score: 10.0,
+                        is_exchange: true,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if story_beats.is_empty() {
+        story_beats = subtitles::extract_story_beats(&sub_lines, dur0, 6);
+    }
     let framing_override = opt_str(req, "framing");
     let animation_level = opt_str(req, "animation_level");
     let caption_anim = opt_str(req, "caption_anim");

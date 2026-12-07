@@ -1334,7 +1334,11 @@ async fn moviebox_use(
         start_sec,
         duration_sec,
         segments,
-        reencode: mode != "full",
+        reencode: match mode {
+            "full" => false,
+            "range" => start_sec.unwrap_or(0.0) > 0.0,
+            _ => true,
+        },
     };
     tracing::info!("MovieBox → inbox: {} ({} mode)", req.title.as_deref().unwrap_or(&req.id), mode);
     Ok(Json(state.library.ingest(ingest, state.http.clone()).await))

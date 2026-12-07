@@ -63,12 +63,24 @@ pub struct DirectorCaption {
 }
 
 /// Token-efficient curation plan from a compact ~300-token Rust ClipSheet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuratedStoryBeat {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    #[serde(default)]
+    pub role: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CuratedEditPlan {
     #[serde(default)]
     pub sequence_name: Option<String>,
     #[serde(default)]
     pub selected_indices: Vec<usize>,
+    #[serde(default)]
+    pub story_beats: Vec<CuratedStoryBeat>,
+    #[serde(default)]
+    pub story_logline: Option<String>,
     #[serde(default)]
     pub director_notes: Option<String>,
     #[serde(default)]
@@ -1221,14 +1233,21 @@ pub async fn curate_clip_sheet(
         ""
     };
     let system_prompt = format!(
-        "You are an elite viral short-form video editor specializing in fast-changing, animated `{style_preset}` edits for Premiere Pro + After Effects.{vision_note}\n\
-         You are given a compact Rust-mined Hero Shot Sheet. Pick the best 8–16 shot indices in high-retention animated order: punchy opener -> rapid beat/drop escalation -> snappy outro.\n\
+        "You are an elite viral film/TV video editor architecting a cohesive 60+ second `{style_preset}` story edit for Premiere Pro + After Effects.{vision_note}\n\
+         You are given a chronological SCENE_SCRIPT (spoken episode lines with exact `[start-end]` timestamps) and a visual HERO SHOT SHEET (`#00..#35`).\n\
+         YOUR GOAL: Build an edit that ACTUALLY MAKES SENSE as one continuous emotional story (Setup -> Escalation -> Climax -> Cold Button) instead of random disconnected clips.\n\
+         RULES FOR `story_beats`:\n\
+         - Pick 3 to 4 continuous dialogue excerpts from SCENE_SCRIPT (`start_sec` to `end_sec`, 3.5s-11.5s each) in CHRONOLOGICAL order (`start_0 < start_1 < start_2`).\n\
+         - Every beat MUST start cleanly at the beginning of a thought (never `...` or mid-reply) and end on complete sentence punctuation (`.`, `?`, `!`).\n\
+         - Every beat MUST connect thematically to the core dramatic arc (do NOT mix tense drama with random mundane small-talk jokes).\n\
+         - For `selected_indices`: pick 14 to 24 matching intense character faces, confrontations, shadows, and action shot indices from HERO SHOT SHEET (avoid unrelated food/mundane tabletop B-roll).\n\
+         - Leave `top_title` and `bottom_tag` empty unless user explicitly asks for them, and leave `hook_captions` empty when SCENE_SCRIPT has dialogue (subtitles auto-sync verbatim to speech).\n\
          Respond ONLY with valid JSON:\n\
-         {{\"sequence_name\":\"Safe_Name\",\"selected_indices\":[0,2,5,1,4],\"target_duration_sec\":18.0,\"director_notes\":\"1-2 crisp sentences on cut rhythm, PiP/zoom bursts, and grade\",\"top_title\":\"Optional 2-5 word animated header\",\"bottom_tag\":\"Optional subtle premise tag\",\"hook_captions\":[\"2-3 word punch\",\"next fast phrase\",\"final punch\"]}}"
+         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence story arc summary\",\"story_beats\":[{{\"start_sec\":18.0,\"end_sec\":27.5,\"role\":\"act1_setup\"}},{{\"start_sec\":98.8,\"end_sec\":107.2,\"role\":\"act2_turn\"}}],\"selected_indices\":[0,2,5,8,11,14],\"target_duration_sec\":64.0,\"director_notes\":\"1-2 crisp sentences on pacing and grade\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}"
     );
 
     let user_prompt = format!(
-        "User brief: {}\nStyle: {} | Audio BPM: {:.1} | Target length: ~{:.0}s\n\nHERO SHOT SHEET:\n{}",
+        "User brief: {}\nStyle: {} | Audio BPM: {:.1} | Target length: ~{:.0}s\n\n{}",
         req.message, style_preset, bpm, duration_hint, shot_sheet_text
     );
 
@@ -1238,7 +1257,7 @@ pub async fn curate_clip_sheet(
         &system_prompt,
         &user_prompt,
         sheet_images,
-        750,
+        1400,
         45,
         "director",
         Some(job_id.to_string()),
@@ -1669,7 +1688,7 @@ pub async fn run_director_turn(
                     .or(thread.duration_sec)
                     .or_else(|| v["duration_sec"].as_f64())
                     .unwrap_or(style.target_sec)
-                    .clamp(6.0, 45.0);
+                    .clamp(6.0, 180.0);
                 let bw_drop = v["bw_post_drop"].as_bool().unwrap_or(false);
                 let notes = v["director_notes"].as_str().map(String::from);
                 let seq_name = v["sequence_name"].as_str().map(String::from);
