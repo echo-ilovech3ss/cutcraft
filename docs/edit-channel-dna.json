@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "doc": "docs/edit-channel-dna.md",
+  "units": {
+    "time": "seconds (timeline time unless stated)",
+    "amp": "fraction of output width",
+    "px": "fraction of output width",
+    "scale": "multiplier (1.0 = none)",
+    "ramp_knots": "[u, speed] pairs, u = 0..1 across the shot, speed = source seconds per timeline second"
+  },
+  "effects": {
+    "shake_heavy":  { "type": "shake", "amp": 0.030, "hz": 13.0, "decay": 0.30, "rot_deg": 1.8, "blur": 0.8 },
+    "shake_light":  { "type": "shake", "amp": 0.012, "hz": 18.0, "decay": 0.14, "rot_deg": 0.6, "blur": 0.4 },
+    "shake_drop":   { "type": "shake", "amp": 0.045, "hz": 11.0, "decay": 0.60, "rot_deg": 2.6, "blur": 1.0 },
+    "zoom_punch":   { "type": "zoom_punch", "scale": 1.11, "decay": 0.17, "blur": 0.6 },
+    "zoom_punch_big": { "type": "zoom_punch", "scale": 1.24, "decay": 0.30, "blur": 1.0 },
+    "flash_white":  { "type": "flash", "color": "white", "dur": 0.07, "alpha": 0.60 },
+    "flash_drop":   { "type": "flash", "color": "white", "dur": 0.12, "alpha": 1.00, "delay": 0.067 },
+    "flash_black":  { "type": "flash", "color": "black", "dur": 0.05, "alpha": 0.85 },
+    "rgb_hit":      { "type": "rgb_split", "px": 0.012, "decay": 0.14 },
+    "rgb_drop":     { "type": "rgb_split", "px": 0.024, "decay": 0.35 },
+    "impact":       { "type": "impact_frame", "dur": 0.067 },
+    "flicker_build": { "type": "flicker", "hz": 15.0, "alpha": 0.45 },
+    "glow_pulse":   { "type": "glow", "amount": 0.55, "decay": 0.35 },
+    "film_burn":    { "type": "film_burn", "dur": 0.55, "alpha": 0.6 },
+    "letterbox_slam": { "type": "letterbox", "frac": 0.11, "in": 0.12 },
+    "blur_in":      { "type": "blur_in", "dur": 0.22, "radius": 0.025 }
+  },
+  "ramp_curves": {
+    "hit_on_cut":   [[0.0, 0.22], [0.40, 0.30], [0.78, 1.9], [1.0, 2.9]],
+    "hit_mid":      [[0.0, 2.4], [0.22, 0.28], [0.66, 0.30], [1.0, 2.6]],
+    "twixtor_hold": [[0.0, 0.32], [1.0, 0.32]],
+    "ease_out_fast": [[0.0, 1.0], [0.7, 1.0], [1.0, 2.4]],
+    "realtime":     [[0.0, 1.0], [1.0, 1.0]]
+  },
+  "archetypes": {
+    "velocity": {
+      "label": "Velocity / phonk character edit",
+      "seen_on": "TikTok + YouTube Shorts anime, film and TV character edits (After Effects / CapCut / Alight Motion)",
+      "aspect": "9:16 (4:5 when the source is 16:9 to keep the subject)",
+      "duration_sec": [18.0, 30.0],
+      "bpm_range": [120.0, 165.0],
+      "genres": ["phonk / drift phonk", "brazilian funk", "slowed hard trap"],
+      "beat_style": "velocity",
+      "grade": { "contrast": 0.16, "saturation": 0.92, "tint": "teal_shadows", "crush": 0.03 },
+      "title": { "show": true, "when": "drop", "text": "focus_character", "dur": 1.5 },
+      "sections": [
+        { "name": "hook",  "beats_per_cut": 0, "source": "iconic_line", "max_sec": 6.0, "music_db": -14.0, "lowpass_hz": 900,
+          "grade": { "saturation": 0.55 }, "ramp": "realtime", "effects": { "on_cut": [], "on_downbeat": [], "on_onset": [] } },
+        { "name": "build", "bars": 2, "beats_per_cut": 2, "source": "establish", "grade": { "saturation": 0.7 }, "ramp": "ease_out_fast",
+          "effects": { "on_cut": ["blur_in"], "on_downbeat": ["flash_black"], "on_onset": [], "last_bar": ["flicker_build"] } },
+        { "name": "drop",  "beats_per_cut": 2, "source": "climax", "ramp": "hit_on_cut",
+          "effects": { "on_cut": ["flash_drop", "impact", "shake_drop", "rgb_drop", "zoom_punch_big"] } },
+        { "name": "main", "min_shot_sec": 0.5,  "beats_per_cut": 1, "half_beat_doubles": true, "source": "action", "ramp": "hit_on_cut", "ramp_every": 1,
+          "effects": { "on_cut": ["zoom_punch", "rgb_hit"], "on_downbeat": ["shake_heavy", "flash_white"], "on_onset": ["shake_light"] } },
+        { "name": "outro", "beats": 4, "beats_per_cut": 4, "source": "emotional_close", "ramp": "twixtor_hold",
+          "grade": { "saturation": 0.0 }, "effects": { "on_cut": ["film_burn", "glow_pulse"] } }
+      ]
+    },
+    "emotional": {
+      "label": "Sad / emotional character edit",
+      "seen_on": "TikTok + Shorts 'sad edit', 'character arc' edits (slowed + reverb)",
+      "aspect": "9:16 / 4:5",
+      "duration_sec": [22.0, 40.0],
+      "bpm_range": [60.0, 100.0],
+      "genres": ["slowed + reverb ballad", "ambient piano", "lo-fi"],
+      "beat_style": "aesthetic",
+      "grade": { "contrast": 0.06, "saturation": 0.8, "tint": "warm_fade", "crush": 0.0, "lift": 0.04 },
+      "title": { "show": true, "when": "outro", "text": "focus_character", "dur": 2.4 },
+      "sections": [
+        { "name": "hook",  "beats_per_cut": 0, "source": "iconic_line", "max_sec": 7.0, "music_db": -12.0, "lowpass_hz": 1400,
+          "grade": { "saturation": 0.0 }, "ramp": "realtime", "effects": { "on_cut": [] } },
+        { "name": "build", "bars": 2, "beats_per_cut": 4, "source": "establish", "grade": { "saturation": 0.35 }, "ramp": "twixtor_hold",
+          "effects": { "on_cut": ["blur_in"], "on_downbeat": [], "last_bar": [] } },
+        { "name": "drop",  "beats_per_cut": 4, "source": "climax", "ramp": "twixtor_hold",
+          "effects": { "on_cut": ["film_burn", "glow_pulse"] } },
+        { "name": "main", "min_shot_sec": 1.4,  "beats_per_cut": 2, "source": "emotional", "ramp": "twixtor_hold", "ramp_every": 1,
+          "effects": { "on_cut": ["blur_in"], "on_downbeat": ["glow_pulse"], "on_onset": [] } },
+        { "name": "outro", "beats": 8, "beats_per_cut": 8, "source": "emotional_close", "ramp": "twixtor_hold",
+          "grade": { "saturation": 0.0 }, "effects": { "on_cut": ["film_burn"] } }
+      ]
+    },
+    "badass": {
+      "label": "Badass / villain movie-TV edit",
+      "seen_on": "Shorts/Reels film + TV character edits ('he's built different' style)",
+      "aspect": "4:5 / 1:1 for scope sources",
+      "duration_sec": [20.0, 32.0],
+      "bpm_range": [90.0, 150.0],
+      "genres": ["dark phonk", "hard trap", "industrial / dark synth"],
+      "beat_style": "velocity",
+      "grade": { "contrast": 0.22, "saturation": 0.78, "tint": "teal_orange", "crush": 0.07 },
+      "title": { "show": true, "when": "drop", "text": "focus_character", "dur": 1.4 },
+      "sections": [
+        { "name": "hook",  "beats_per_cut": 0, "source": "iconic_line", "max_sec": 6.5, "music_db": -15.0, "lowpass_hz": 700,
+          "grade": { "saturation": 0.45 }, "ramp": "realtime", "effects": { "on_cut": [] } },
+        { "name": "build", "bars": 1, "beats_per_cut": 2, "source": "establish", "ramp": "ease_out_fast",
+          "effects": { "on_cut": ["blur_in"], "on_downbeat": [], "last_bar": ["flicker_build"] } },
+        { "name": "drop",  "beats_per_cut": 2, "source": "climax", "ramp": "hit_on_cut",
+          "effects": { "on_cut": ["flash_drop", "impact", "shake_drop", "rgb_drop", "zoom_punch_big", "letterbox_slam"] } },
+        { "name": "main", "min_shot_sec": 0.5,  "beats_per_cut": 1, "half_beat_doubles": false, "source": "action", "ramp": "hit_on_cut", "ramp_every": 2,
+          "effects": { "on_cut": ["zoom_punch"], "on_downbeat": ["shake_heavy", "rgb_hit"], "on_onset": ["shake_light"] } },
+        { "name": "outro", "beats": 4, "beats_per_cut": 4, "source": "emotional_close", "ramp": "twixtor_hold",
+          "effects": { "on_cut": ["glow_pulse"] } }
+      ]
+    },
+    "flow": {
+      "label": "Flow AMV (YouTube 16:9 / 4:5)",
+      "seen_on": "YouTube AMV channels (long-form, lyric/phrase-locked, smooth twixtor + transitions)",
+      "aspect": "16:9 original or 4:5",
+      "duration_sec": [30.0, 60.0],
+      "bpm_range": [85.0, 140.0],
+      "genres": ["alt rock / j-rock", "melodic EDM", "pop-punk"],
+      "beat_style": "smooth",
+      "grade": { "contrast": 0.10, "saturation": 1.12, "tint": "clean", "crush": 0.02 },
+      "title": { "show": false },
+      "sections": [
+        { "name": "hook",  "beats_per_cut": 0, "source": "iconic_line", "max_sec": 5.0, "music_db": -12.0, "lowpass_hz": 1800,
+          "ramp": "realtime", "effects": { "on_cut": [] } },
+        { "name": "build", "bars": 2, "beats_per_cut": 4, "source": "establish", "ramp": "twixtor_hold",
+          "effects": { "on_cut": ["blur_in"], "last_bar": [] } },
+        { "name": "drop",  "beats_per_cut": 2, "source": "climax", "ramp": "hit_mid",
+          "effects": { "on_cut": ["flash_white", "glow_pulse", "zoom_punch"] } },
+        { "name": "main", "min_shot_sec": 0.8,  "beats_per_cut": 2, "source": "action", "ramp": "hit_mid", "ramp_every": 2,
+          "effects": { "on_cut": ["blur_in"], "on_downbeat": ["glow_pulse"], "on_onset": [] } },
+        { "name": "outro", "beats": 8, "beats_per_cut": 4, "source": "emotional_close", "ramp": "twixtor_hold",
+          "effects": { "on_cut": ["film_burn"] } }
+      ]
+    }
+  },
+  "story_grammar": {
+    "hook": "The character's defining line or look, at real speed, music muffled. Ends on a complete sentence; the drop follows within one beat of the last word.",
+    "build": "Who they are: establishing faces and context in story order, calm motion, desaturated.",
+    "drop": "The turning point: the single most intense / transformative shot of the focus character.",
+    "main": "Escalation: action and reaction shots, intensity rising toward the end, alternating wide action with face close-ups so the viewer tracks the character.",
+    "outro": "Resolution: a slow-motion face close-up of the focus character (the emotional beat the edit lands on), optional name title."
+  },
+  "originality": "Learn craft only. Never reuse a reference edit's song, quote or scene selection; fingerprints in data/research/ref_fingerprints.json and catalog seen_in_refs are enforced."
+}
