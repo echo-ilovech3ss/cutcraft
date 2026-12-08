@@ -6,7 +6,7 @@ use crate::models::{
     MotionTransform, ReferenceAnalysis, SkillManifest, StepStatus, TimelineIR, TimelineMarker,
     Track, VideoProbe, WorkflowStep,
 };
-use crate::pipeline::{assembler, audio, clip_miner, downloader, edit_planner, sfx, speech, subtitles, vision};
+use crate::pipeline::{assembler, audio, clip_miner, downloader, edit_grammar, edit_planner, sfx, show_brief, speech, subtitles, vision};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use std::collections::HashMap;
@@ -1655,6 +1655,11 @@ async fn run_universal_edit(
     // ---- 3. beats & drop -----------------------------------------------------------
     ctx.update_step("beats", StepStatus::Working, 40, Some("Analyzing music: BPM, beat grid, drop".into())).await;
     let music_mode = opt_str(req, "music_mode").unwrap_or("auto");
+    let channel_arch = edit_grammar::archetype_for_style(style.id);
+    let channel_dna = channel_arch.map(|_| edit_grammar::load_dna(&ctx.project_root));
+    let bed_style: String = channel_arch
+        .and_then(|a| channel_dna.as_ref().and_then(|d| d["archetypes"][a]["beat_style"].as_str().map(String::from)))
+        .unwrap_or_else(|| style.id.to_string());
     let mut builtin_beat_info: Option<(f64, f64)> = None;
     let show_hint = video_probes
         .first()
@@ -1668,7 +1673,7 @@ async fn run_universal_edit(
             .filter(|p| p.has_audio && p.duration_sec > 4.0)
             .max_by(|a, b| a.duration_sec.total_cmp(&b.duration_sec))
             .cloned()
-    } else if let Some((beat_path, beat_bpm, beat_drop)) = sfx::ensure_beat_bed_for_style_and_show(&ctx.project_root, style.id, &show_hint) {
+    } else if let Some((beat_path, beat_bpm, beat_drop)) = sfx::ensure_beat_bed_for_style_and_show(&ctx.project_root, &bed_style, &show_hint) {
         builtin_beat_info = Some((beat_bpm, beat_drop));
         downloader::probe_media(Path::new(&beat_path)).await.ok()
     } else {
@@ -1719,6 +1724,24 @@ async fn run_universal_edit(
         )),
     )
     .await;
+
+    if let (Some(arch), Some(dna)) = (channel_arch, channel_dna.as_ref()) {
+        return run_channel_edit(ChannelEditArgs {
+            ctx,
+            job_dir,
+            req,
+            style,
+            archetype: arch,
+            dna,
+            video_probes: &video_probes,
+            sheet: &sheet,
+            sub_lines: &sub_lines,
+            bed: bed.as_ref(),
+            analysis: &analysis,
+            drop_song,
+        })
+        .await;
+    }
 
     // ---- 4. director ---------------------------------------------------------------
     ctx.update_step("curate", StepStatus::Working, 50, Some("Choosing shot order".into())).await;
@@ -1825,46 +1848,8 @@ async fn run_universal_edit(
     };
     // Run ML Hero-Shot Quality Gate (`hero_gate.py`: YuNet + YOLOX + SFace + dHash) so zero
     // coolers, fridges, doors, TV news screens, or walls survive into the montage pool!
-    let mut gated_sheet = sheet.clone();
-    if !gated_sheet.candidates.is_empty() {
-        let gate_script = ctx.project_root.join("backend").join("scripts").join("hero_gate.py");
-        if gate_script.is_file() {
-            let in_p = job_dir.join("hero_gate_in.json");
-            let out_p = job_dir.join("hero_gate_out.json");
-            let payload = serde_json::json!({
-                "probes": &video_probes,
-                "candidates": &gated_sheet.candidates,
-            });
-            if tokio::fs::write(&in_p, serde_json::to_string(&payload).unwrap_or_default()).await.is_ok() {
-                let (ds, de) = story_beats
-                    .first()
-                    .map(|b| (b.start_sec, b.end_sec))
-                    .unwrap_or((-1.0, -1.0));
-                let gate_res = tokio::process::Command::new("python")
-                    .arg(&gate_script)
-                    .arg(&in_p)
-                    .arg(&out_p)
-                    .arg(format!("{:.3}", ds))
-                    .arg(format!("{:.3}", de))
-                    .output()
-                    .await;
-                if let Ok(out) = gate_res {
-                    if out.status.success() {
-                        if let Ok(raw_out) = tokio::fs::read_to_string(&out_p).await {
-                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_out) {
-                                if let Ok(cands) = serde_json::from_value::<Vec<clip_miner::HeroCandidate>>(val["candidates"].clone()) {
-                                    if cands.len() >= 4 {
-                                        tracing::info!("hero_gate kept {}/{} character hero candidates", cands.len(), gated_sheet.candidates.len());
-                                        gated_sheet.candidates = cands;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let (ds, de) = story_beats.first().map(|b| (b.start_sec, b.end_sec)).unwrap_or((-1.0, -1.0));
+    let gated_sheet = run_hero_gate(&ctx.project_root, job_dir, &video_probes, &sheet, ds, de, false).await;
     let sheet = gated_sheet;
     let effective_drop_ratio = if dialogue_hook
         && story_beats.len() == 1
@@ -2123,6 +2108,337 @@ async fn run_universal_edit(
         )
     };
     Ok((timeline, exports, summary, msg))
+}
+
+struct ChannelEditArgs<'a> {
+    ctx: &'a SkillRunContext,
+    job_dir: &'a Path,
+    req: &'a ChatRunRequest,
+    style: &'static edit_planner::EditStyle,
+    archetype: &'static str,
+    dna: &'a serde_json::Value,
+    video_probes: &'a [VideoProbe],
+    sheet: &'a clip_miner::ClipSheet,
+    sub_lines: &'a [subtitles::TimedLine],
+    bed: Option<&'a VideoProbe>,
+    analysis: &'a crate::models::AudioAnalysis,
+    drop_song: Option<f64>,
+}
+
+/// Builds a low-res labelled proxy reel of the candidate shots (`#NN t=SSSs` burned in, audio
+/// kept) so a video-native model (Gemini) can *watch and hear* every option before tagging it.
+async fn build_perception_reel(job_dir: &Path, probes: &[VideoProbe], cands: &[clip_miner::HeroCandidate]) -> Option<PathBuf> {
+    let dir = job_dir.join("perception");
+    tokio::fs::create_dir_all(&dir).await.ok()?;
+    let font = "C\\:/Windows/Fonts/arialbd.ttf";
+    let mut list = String::new();
+    for (i, c) in cands.iter().enumerate().take(48) {
+        let Some(p) = probes.get(c.asset_index) else { continue };
+        let mid = (c.start_sec + c.end_sec) * 0.5;
+        let len = (c.end_sec - c.start_sec).clamp(1.2, 2.6);
+        let st = (mid - len * 0.5).max(0.0);
+        let seg = dir.join(format!("seg_{:02}.mp4", i));
+        let vf = format!(
+            "scale=-2:270,fps=10,drawtext=fontfile='{}':text='#{:02}  t={:.0}s':x=8:y=8:fontsize=22:fontcolor=yellow:box=1:boxcolor=black@0.6",
+            font, i, mid
+        );
+        let ok = Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-ss", &format!("{:.3}", st), "-t", &format!("{:.3}", len), "-i", &p.path])
+            .args(["-vf", &vf, "-af", "aresample=24000", "-ac", "1", "-c:v", "libx264", "-preset", "veryfast", "-crf", "33", "-c:a", "aac", "-b:a", "40k", "-shortest"])
+            .arg(&seg)
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if ok {
+            list.push_str(&format!("file '{}'\n", seg.to_string_lossy().replace('\\', "/")));
+        }
+    }
+    if list.is_empty() {
+        return None;
+    }
+    let list_p = dir.join("list.txt");
+    tokio::fs::write(&list_p, list).await.ok()?;
+    let out = dir.join("perception_reel.mp4");
+    let ok = Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i"])
+        .arg(&list_p)
+        .args(["-c", "copy"])
+        .arg(&out)
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if ok && out.exists() { Some(out) } else { None }
+}
+
+async fn run_channel_edit(a: ChannelEditArgs<'_>) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
+    let ChannelEditArgs { ctx, job_dir, req, style, archetype, dna, video_probes, sheet, sub_lines, bed, analysis, drop_song } = a;
+    let dur0 = video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0);
+    let show_hint = video_probes.first().map(|p| p.filename.clone()).unwrap_or_default();
+
+    // ---- 4a. show understanding --------------------------------------------------------------
+    ctx.update_step("curate", StepStatus::Working, 15, Some("Understanding the show & characters".into())).await;
+    let ref_quotes = subtitles::load_excluded_ref_quotes(&ctx.project_root, &show_hint);
+    let allow_web = req.options.get("web_lookup").and_then(|v| v.as_bool()).unwrap_or(true);
+    let brief = show_brief::build_show_brief(&ctx.project_root, &show_hint, sub_lines, dur0, &ref_quotes, opt_str(req, "focus_character"), allow_web).await;
+    let _ = tokio::fs::write(job_dir.join("show_brief.json"), serde_json::to_string_pretty(&brief).unwrap_or_default()).await;
+
+    // ---- 4b. hero gate + perception -----------------------------------------------------------
+    ctx.update_step("curate", StepStatus::Working, 35, Some("Gating hero shots".into())).await;
+    let gated = run_hero_gate(&ctx.project_root, job_dir, video_probes, sheet, -1.0, -1.0, true).await;
+    let mut shot_text = clip_miner::compact_shot_sheet_prompt(&gated);
+    let script_block = subtitles::format_story_scenes_for_director(sub_lines, dur0, 3200);
+    if !script_block.is_empty() {
+        shot_text.push('\n');
+        shot_text.push_str(&script_block);
+    }
+    let mut media: Vec<String> = Vec::new();
+    ctx.update_step("curate", StepStatus::Working, 50, Some("Building perception reel".into())).await;
+    if let Some(reel) = build_perception_reel(job_dir, video_probes, &gated.candidates).await {
+        media.push(reel.to_string_lossy().to_string());
+    }
+    let cs = job_dir.join("keyframes").join("gated_contact_sheet.jpg");
+    if let Ok(Some(_)) = subtitles::generate_contact_sheet(&gated.candidates, video_probes, &cs).await {
+        media.push(cs.to_string_lossy().to_string());
+    }
+    ctx.update_step("curate", StepStatus::Working, 65, Some("Director watching the footage (perception only)".into())).await;
+    let arch_label = dna["archetypes"][archetype]["label"].as_str().unwrap_or(archetype).to_string();
+    let perception = if req.options.get("perception").and_then(|v| v.as_bool()) == Some(false) {
+        None
+    } else {
+        crate::agent::runtime::perceive_for_edit(
+            req,
+            &brief.to_prompt_block(),
+            &shot_text,
+            &arch_label,
+            &media,
+            dur0,
+            gated.candidates.len(),
+            &ctx.config,
+            &ctx.job_id,
+            Some(&ctx.usage),
+        )
+        .await
+    };
+    let perceived = perception.is_some();
+    let perception = perception.unwrap_or_default();
+    let _ = tokio::fs::write(job_dir.join("perception.json"), serde_json::to_string_pretty(&perception).unwrap_or_default()).await;
+
+    // focus character: explicit option > brief full name matching the model's pick > model > brief
+    let focus = opt_str(req, "focus_character").map(String::from).or_else(|| {
+        let model_pick = perception.focus_character.clone();
+        match &model_pick {
+            Some(m) => {
+                let first = m.split_whitespace().next().unwrap_or(m).to_lowercase();
+                brief
+                    .characters
+                    .iter()
+                    .find(|c| c.name.to_lowercase().starts_with(&first) && c.name.len() >= m.len())
+                    .map(|c| c.name.clone())
+                    .or(model_pick)
+            }
+            None => brief.focus_character.clone(),
+        }
+    });
+    // hook line: model pick snapped to whole subtitle lines > best brief line
+    let hook_enabled = req.options.get("hook").and_then(|v| v.as_bool()).unwrap_or(true);
+    let hook = if !hook_enabled {
+        None
+    } else {
+        perception
+            .hook
+            .as_ref()
+            .and_then(|h| {
+                let ls: Vec<&subtitles::TimedLine> =
+                    sub_lines.iter().filter(|l| l.start_sec >= h.start_sec - 0.4 && l.end_sec <= h.end_sec + 0.6).collect();
+                let (f, l) = (ls.first()?, ls.last()?);
+                let text = ls.iter().map(|x| x.text.replace('\n', " ")).collect::<Vec<_>>().join(" ");
+                let ok_end = text.trim_end().ends_with(['.', '!', '?']);
+                (ok_end && l.end_sec - f.start_sec <= 7.5 && !subtitles::overlaps_excluded_quote(&text, &ref_quotes)).then(|| {
+                    show_brief::IconicLine { start_sec: f.start_sec, end_sec: l.end_sec, text, score: 9.0 }
+                })
+            })
+            .or_else(|| brief.iconic_lines.first().cloned())
+    };
+    ctx.update_step(
+        "curate",
+        StepStatus::Done,
+        100,
+        Some(format!(
+            "{}{} · focus: {}",
+            if perceived { "Director perceived the footage" } else { "Deterministic perception" },
+            if brief.synopsis.is_some() { " · show synopsis loaded" } else { "" },
+            focus.clone().unwrap_or_else(|| "?".into())
+        )),
+    )
+    .await;
+
+    // ---- 5. grammar -------------------------------------------------------------------------
+    ctx.update_step("assemble", StepStatus::Working, 60, Some("Cutting hook → build → drop → main → outro".into())).await;
+    let sfx_bank = sfx::ensure_sfx_bank(&ctx.project_root);
+    let target_opt = req.options.get("duration_sec").and_then(|v| v.as_f64());
+    let seq_name = format!(
+        "CutCraft_{}_{}",
+        archetype,
+        focus.clone().unwrap_or_else(|| brief.title.clone()).chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').collect::<String>().replace(' ', "_")
+    );
+    let mut timeline = edit_grammar::build_channel_edit(edit_grammar::GrammarInputs {
+        dna,
+        archetype,
+        probes: video_probes,
+        cands: &gated.candidates,
+        perception: &perception,
+        hook: hook.clone(),
+        music: bed,
+        drop_song_sec: drop_song,
+        analysis,
+        target_sec: target_opt,
+        sfx: &sfx_bank,
+        name: seq_name,
+        focus_character: focus.clone(),
+    });
+    // hook captions (verbatim, synced to the spoken line)
+    if let (Some(h), Some(v1)) = (&hook, timeline.video_tracks.first()) {
+        if let Some(c0) = v1.clips.first() {
+            let caps = subtitles::map_clip_subtitles(c0.source_in_sec, c0.source_out_sec, 0.0, 1.0, sub_lines, 3);
+            timeline.captions = caps
+                .into_iter()
+                .filter(|l| l.end_sec > l.start_sec + 0.05 && l.start_sec < c0.end_sec)
+                .enumerate()
+                .map(|(i, l)| CaptionCue {
+                    index: i + 1,
+                    start_sec: (l.start_sec * 1000.0).round() / 1000.0,
+                    end_sec: (l.end_sec.min(c0.end_sec) * 1000.0).round() / 1000.0,
+                    text: l.text.trim_start_matches(|ch: char| ch == '-' || ch.is_whitespace()).to_string(),
+                    style: Some(style.id.to_string()),
+                })
+                .collect();
+            let _ = h;
+        }
+    }
+    let n_cuts = timeline.video_tracks.first().map(|t| t.clips.len()).unwrap_or(0);
+    let fx = timeline.metadata["fx"].clone();
+    ctx.update_step(
+        "assemble",
+        StepStatus::Done,
+        100,
+        Some(format!(
+            "{} shots · {:.1}s · drop @ {:.2}s · {} fx events",
+            n_cuts,
+            timeline.duration_sec,
+            fx["drop_sec"].as_f64().unwrap_or(0.0),
+            fx["events"].as_array().map(|a| a.len()).unwrap_or(0)
+        )),
+    )
+    .await;
+
+    // ---- 6. render ----------------------------------------------------------------------------
+    let quality = opt_str(req, "quality").unwrap_or("preview").to_string();
+    ctx.update_step("render", StepStatus::Working, 1, Some(format!("Rendering {} ({})", style.label, quality))).await;
+    let rendered = render_seamless(ctx, job_dir, &timeline, &quality).await;
+    let render_err = rendered.as_ref().err().map(|e| e.to_string());
+    let rendered = rendered.ok();
+    let preview_for_ui = rendered.clone().unwrap_or_else(|| PathBuf::from(&video_probes[0].path));
+    let exports = write_all_exports(&ctx.project_root, job_dir, &timeline, style.legacy_preset, Some(&preview_for_ui)).await?;
+    ctx.update_step(
+        "render",
+        if rendered.is_some() { StepStatus::Done } else { StepStatus::Failed },
+        100,
+        Some(match &render_err {
+            None => "MP4 + Premiere XML + AE JSX ready".into(),
+            Some(e) => format!("Render failed: {}", e.chars().take(160).collect::<String>()),
+        }),
+    )
+    .await;
+    let summary = serde_json::json!({
+        "style": style.id,
+        "style_label": style.label,
+        "archetype": archetype,
+        "bpm": analysis.bpm,
+        "drop_sec": fx["drop_sec"],
+        "shots": n_cuts,
+        "fx_events": fx["events"].as_array().map(|a| a.len()).unwrap_or(0),
+        "sections": fx["sections"],
+        "duration_sec": timeline.duration_sec,
+        "focus_character": focus,
+        "edit_thesis": perception.edit_thesis,
+        "hook_line": hook.as_ref().map(|h| h.text.clone()),
+        "show_title": brief.title,
+        "synopsis_source": brief.synopsis_source,
+        "director_used": perceived,
+        "hero_candidates_mined": gated.candidates.len(),
+        "rendered_vfx_mp4": rendered.is_some(),
+        "render_error": render_err,
+        "quality": quality,
+        "music": bed.map(|b| b.filename.clone()),
+        "music_offset_sec": timeline.metadata.get("music_offset_sec"),
+        "fps": 60,
+    });
+    let msg = if rendered.is_some() {
+        format!(
+            "Your **{}** is ready: hook line, build, drop at {:.1}s and {} beat-locked shots about **{}**.",
+            style.label,
+            fx["drop_sec"].as_f64().unwrap_or(0.0),
+            n_cuts,
+            focus.clone().unwrap_or_else(|| brief.title.clone())
+        )
+    } else {
+        format!("Built the **{}** timeline ({} shots) but the MP4 render failed. {}", style.label, n_cuts, render_err.unwrap_or_default())
+    };
+    Ok((timeline, exports, summary, msg))
+}
+
+/// ML hero-shot quality gate (`hero_gate.py`: YuNet + YOLOX + SFace + dHash): culls coolers,
+/// walls, doors, screens and logos and puts the protagonist's crispest close-up first.
+/// Returns the input sheet unchanged when the gate is unavailable or keeps < 4 shots.
+async fn run_hero_gate(
+    project_root: &Path,
+    job_dir: &Path,
+    video_probes: &[VideoProbe],
+    sheet: &clip_miner::ClipSheet,
+    ds: f64,
+    de: f64,
+    relaxed: bool,
+) -> clip_miner::ClipSheet {
+    let mut gated_sheet = sheet.clone();
+    if gated_sheet.candidates.is_empty() {
+        return gated_sheet;
+    }
+    let gate_script = project_root.join("backend").join("scripts").join("hero_gate.py");
+    if !gate_script.is_file() {
+        return gated_sheet;
+    }
+    let in_p = job_dir.join("hero_gate_in.json");
+    let out_p = job_dir.join("hero_gate_out.json");
+    let payload = serde_json::json!({ "probes": video_probes, "candidates": &gated_sheet.candidates });
+    if tokio::fs::write(&in_p, serde_json::to_string(&payload).unwrap_or_default()).await.is_err() {
+        return gated_sheet;
+    }
+    let gate_res = tokio::process::Command::new("python")
+        .arg(&gate_script)
+        .arg(&in_p)
+        .arg(&out_p)
+        .arg(format!("{:.3}", ds))
+        .arg(format!("{:.3}", de))
+        .arg(if relaxed { "relaxed" } else { "strict" })
+        .output()
+        .await;
+    if let Ok(out) = gate_res {
+        if out.status.success() {
+            if let Ok(raw_out) = tokio::fs::read_to_string(&out_p).await {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_out) {
+                    if let Ok(cands) = serde_json::from_value::<Vec<clip_miner::HeroCandidate>>(val["candidates"].clone()) {
+                        if cands.len() >= 4 {
+                            tracing::info!("hero_gate kept {}/{} character hero candidates", cands.len(), gated_sheet.candidates.len());
+                            gated_sheet.candidates = cands;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    gated_sheet
 }
 
 /// Runs `scripts/seamless_engine.py`, streaming its PROGRESS lines into the render step.

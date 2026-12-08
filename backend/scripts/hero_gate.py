@@ -108,7 +108,12 @@ def _cluster_embeddings(embs: List[Optional[np.ndarray]], proto_embs: List[np.nd
     return char_ids_out, is_proto_out
 
 
-def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: float = -1.0) -> Dict[str, Any]:
+def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: float = -1.0, relaxed: bool = False) -> Dict[str, Any]:
+    # `relaxed` (channel edits need 25-45 distinct shots): lower the sharpness floors for dark /
+    # motion-blurred action and accept single confident face hits. Object/screen/moire slop
+    # rejection is unchanged, so coolers, doors and TV screens still never pass.
+    face_sharp_min = 18.0 if relaxed else 35.0
+    person_sharp_min = 15.0 if relaxed else 30.0
     probes = data.get("probes") or []
     cands = data.get("candidates") or []
     if not probes or not cands:
@@ -175,7 +180,7 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
                         else:
                             sh = box_sharpness(f, top_f[:4])
                             sharp_vals.append(sh)
-                            if sh >= 35.0:
+                            if sh >= face_sharp_min:
                                 face_hits += 1
                                 if fh_frac > best_fh:
                                     best_fh = fh_frac
@@ -194,7 +199,7 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
                     p0 = persons[0]
                     p_area = float(p0[2] * p0[3]) / max(1.0, float(fw_ * fh_))
                     sh = box_sharpness(f, p0[:4])
-                    if p_area >= 0.06 and sh >= 30.0:
+                    if p_area >= 0.06 and sh >= person_sharp_min:
                         person_hits += 1
                         if p_area > best_p_area:
                             best_p_area = p_area
@@ -217,6 +222,12 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
             elif person_hits >= 3 and best_p_area >= 0.10:
                 gate = "PASS_PERSON"
                 slop_prob = 0.22
+            elif relaxed and face_hits == 1 and best_face_score >= 0.66:
+                gate = "PASS_FACE"
+                slop_prob = 0.18
+            elif relaxed and person_hits >= 2 and best_p_area >= 0.06:
+                gate = "PASS_PERSON"
+                slop_prob = 0.3
             else:
                 gate = "REJECT"
                 slop_prob = 0.75
@@ -267,7 +278,7 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
             continue
         deduped.append(c)
         kept_hashes.append(dh64)
-        if len(deduped) >= 32:
+        if len(deduped) >= (64 if relaxed else 32):
             break
 
     # Lock the Drop Hero Shot at index 0: protagonist's largest crisp face (face_h >= 0.16)
@@ -296,7 +307,8 @@ def main() -> int:
         data = json.load(f)
     ds = float(sys.argv[3]) if len(sys.argv) > 3 else -1.0
     de = float(sys.argv[4]) if len(sys.argv) > 4 else -1.0
-    res = gate_candidates(data, ds, de)
+    relaxed = len(sys.argv) > 5 and sys.argv[5] == "relaxed"
+    res = gate_candidates(data, ds, de, relaxed=relaxed)
     with open(sys.argv[2], "w", encoding="utf-8") as f:
         json.dump(res, f)
     sys.stdout.write(f"hero_gate: {res.get('passed', 0)}/{res.get('total_in', 0)} passed (proto={res.get('proto_samples', 0)})\n")
