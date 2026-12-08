@@ -5,7 +5,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
@@ -215,7 +215,7 @@ async fn call_llm_inner(
     match preset.provider_kind {
         ProviderKind::Deterministic => anyhow::bail!("Deterministic preset makes no LLM calls"),
         ProviderKind::AgyCli => {
-            call_agy_cli(preset, system_prompt, user_prompt, timeout_secs).await
+            call_agy_cli(preset, system_prompt, user_prompt, image_paths, timeout_secs).await
         }
         ProviderKind::ClaudeCli => {
             call_claude_cli(preset, system_prompt, user_prompt, timeout_secs).await
@@ -279,9 +279,19 @@ async fn call_agy_cli(
     preset: &ModelPreset,
     system_prompt: &str,
     user_prompt: &str,
+    media_paths: &[String],
     timeout_secs: u64,
 ) -> anyhow::Result<LlmCallOutput> {
-    let combined = format!("{}\n\nUSER REQUEST:\n{}", system_prompt, user_prompt);
+    // `agy` is an agent with file tools: grant read access to each attachment's folder and ask it
+    // to open/watch them (Gemini sees images and hears/watches mp4 natively this way).
+    let media: Vec<&String> = media_paths.iter().filter(|p| Path::new(p.as_str()).is_file()).take(6).collect();
+    let mut combined = format!("{}\n\nUSER REQUEST:\n{}", system_prompt, user_prompt);
+    if !media.is_empty() {
+        combined.push_str("\n\nATTACHED MEDIA - open and look at (or watch and listen to) EVERY file below before answering; do not modify anything:\n");
+        for m in &media {
+            combined.push_str(&format!("- {}\n", m));
+        }
+    }
     let effort = normalize_agy_effort(&preset.reasoning_effort);
 
     let mut cmd = Command::new("agy");
@@ -296,6 +306,17 @@ async fn call_agy_cli(
         .arg("--disable-slash-commands")
         .arg("--effort")
         .arg(effort);
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for m in &media {
+        if let Some(d) = Path::new(m.as_str()).parent() {
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_path_buf());
+            }
+        }
+    }
+    for d in &dirs {
+        cmd.arg("--add-dir").arg(d);
+    }
 
     let model = preset.model_name.trim();
     if !model.is_empty() && model != "default" && model != "auto" {
@@ -591,7 +612,7 @@ async fn call_openai_compat(
 
     let user_content = if preset.supports_vision && !image_paths.is_empty() {
         let mut parts = vec![json!({ "type": "text", "text": user_prompt })];
-        for path in image_paths.iter().take(6) {
+        for path in image_paths.iter().filter(|p| !p.to_ascii_lowercase().ends_with(".mp4")).take(6) {
             if let Some(b64) = read_image_base64(path) {
                 parts.push(json!({
                     "type": "image_url",
@@ -698,7 +719,7 @@ async fn call_anthropic(
 
     let mut content_blocks = Vec::new();
     if preset.supports_vision {
-        for path in image_paths.iter().take(6) {
+        for path in image_paths.iter().filter(|p| !p.to_ascii_lowercase().ends_with(".mp4")).take(6) {
             if let Some(b64) = read_image_base64(path) {
                 content_blocks.push(json!({
                     "type": "image",
@@ -789,10 +810,15 @@ async fn call_gemini(
     let mut parts = vec![json!({ "text": user_prompt })];
     if preset.supports_vision {
         for path in image_paths.iter().take(6) {
+            let is_video = path.to_ascii_lowercase().ends_with(".mp4");
+            // inline video must stay under the ~20 MB request cap
+            if is_video && std::fs::metadata(path).map(|m| m.len() > 18_000_000).unwrap_or(true) {
+                continue;
+            }
             if let Some(b64) = read_image_base64(path) {
                 parts.push(json!({
                     "inline_data": {
-                        "mime_type": "image/jpeg",
+                        "mime_type": if is_video { "video/mp4" } else { "image/jpeg" },
                         "data": b64
                     }
                 }));
@@ -1276,6 +1302,70 @@ pub async fn curate_clip_sheet(
         },
         Err(e) => {
             tracing::info!("curate_clip_sheet skipped ({}) — using Rust drama ranking", e);
+            None
+        }
+    }
+}
+
+/// Perception-only Director pass for channel edits. The model watches the labelled proxy reel
+/// (and contact sheets), reads the show brief + scene script, and reports WHAT happens WHERE and
+/// WHO matters. It never chooses cuts, speeds or effects: `edit_grammar.rs` does the editing.
+#[allow(clippy::too_many_arguments)]
+pub async fn perceive_for_edit(
+    req: &ChatRunRequest,
+    brief_block: &str,
+    shot_sheet_text: &str,
+    archetype_label: &str,
+    media: &[String],
+    src_dur: f64,
+    n_cands: usize,
+    config: &AppConfig,
+    job_id: &str,
+    usage_tracker: Option<&UsageTracker>,
+) -> Option<crate::pipeline::edit_grammar::Perception> {
+    let preset = config.active_preset(req.model.as_deref());
+    if preset.provider_kind == ProviderKind::Deterministic || preset.intelligence_mode == IntelligenceMode::Off {
+        return None;
+    }
+    let api_key = config.resolve_api_key(&preset);
+    let kinds = crate::pipeline::edit_grammar::MOMENT_KINDS.join("|");
+    let system_prompt = format!(
+        "You are the PERCEPTION stage of a professional fan-edit pipeline (anime / film / TV character edits like the big edit channels).\n\
+         You do NOT edit. Deterministic code owns cuts, beat sync, speed ramps and effects. Your only job is to understand the story and report facts precisely.\n\
+         Inputs: a SHOW BRIEF (title, synopsis, cast found in the subtitles, candidate defining lines), a SCENE_SCRIPT with timestamps, a HERO SHOT SHEET (#00..#NN with source times), and media: a proxy reel where every segment is labelled `#NN t=SSSs` (watch it WITH audio) plus contact sheets.\n\
+         Think like an editor who knows this show: who is the character this edit should be about, what is their arc in this footage, which shots show them at their most intense / transformed / vulnerable, which single line defines them.\n\
+         Requested edit archetype: {archetype_label}.\n\
+         RULES:\n\
+         - focus_character: one name from the cast (the protagonist of this footage unless the user brief names someone).\n\
+         - edit_thesis: ONE sentence - the emotional beat the edit must land (e.g. who they are -> what they become). No generic hype words.\n\
+         - hook: start/end seconds (source time) of ONE complete line spoken by or about the focus character that defines them; must start at a sentence start and end on . ! or ?; 1-7 s. Prefer the brief's candidate lines.\n\
+         - shot_tags: for EVERY shot index you can see in the reel, give kind ({kinds}), intensity 0..1 (1 = fight peak / transformation / breakdown), focus=true only if the focus character is clearly on screen; reject=true for opening/closing credits, ANY burned-in on-screen text or names, logos, title cards, screens, black/near-black frames and shots with no person.\n\
+         - climax_index: the single most intense / iconic shot of the focus character (the drop). outro_index: a quiet close-up of their face that lands the thesis.\n\
+         - moments: up to 12 additional source-time spans (not necessarily in the sheet) that matter to the character, with kind, intensity, character, face_visible and a 6-12 word why.\n\
+         - Never invent timestamps outside the media; never quote lines that are not in SCENE_SCRIPT.\n\
+         Respond ONLY with JSON:\n\
+         {{\"focus_character\":\"Name\",\"edit_thesis\":\"...\",\"hook\":{{\"start_sec\":0.0,\"end_sec\":0.0}},\"shot_tags\":[{{\"index\":0,\"kind\":\"fight\",\"intensity\":0.8,\"focus\":true,\"reject\":false}}],\"climax_index\":0,\"outro_index\":0,\"moments\":[{{\"start_sec\":0.0,\"end_sec\":0.0,\"kind\":\"fight\",\"intensity\":0.9,\"character\":\"Name\",\"face_visible\":true,\"why\":\"...\"}}]}}"
+    );
+    let user_prompt = format!(
+        "User brief: {}\n\n{}\n{}\n\nThere are {} hero shots (#00..#{:02}). Return a shot_tags entry for EVERY one of them.",
+        req.message,
+        brief_block,
+        shot_sheet_text,
+        n_cands,
+        n_cands.saturating_sub(1)
+    );
+    match call_llm_tracked(&preset, api_key, &system_prompt, &user_prompt, media, 3000, 240, "perception", Some(job_id.to_string()), usage_tracker).await {
+        Ok(out) => match extract_json_object(&out.text) {
+            Ok(v) => serde_json::from_value::<crate::pipeline::edit_grammar::Perception>(v)
+                .ok()
+                .map(|p| p.validated(src_dur, n_cands)),
+            Err(e) => {
+                tracing::warn!("perception non-JSON: {}", e);
+                None
+            }
+        },
+        Err(e) => {
+            tracing::info!("perception skipped ({}) - deterministic CV features only", e);
             None
         }
     }
