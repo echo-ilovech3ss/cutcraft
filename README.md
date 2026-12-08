@@ -78,6 +78,17 @@ Pick a style in the studio (or use a slash command) and CutCraft builds a finish
 
 Options (`ChatRunRequest.options`): `style`, `music_url`, `duration_sec`, `captions` (`"hook | line 2"`), `quality` (`preview`/`final`).
 
+## Edit-channel mode (character edits like the big anime/film/TV edit channels)
+
+`/edit-velocity`, `/edit-badass`, `/edit-emotional`, `/edit-flow` (styles `edit_*`). See [`docs/edit-channel-dna.md`](docs/edit-channel-dna.md).
+
+1. **Show brief** (`show_brief.rs`): title and episode, Wikipedia synopsis (cached), cast from the subtitles, focus character, defining lines, no-dialogue action stretches.
+2. **Perception only** (`runtime::perceive_for_edit`): the Director watches a labelled proxy reel with audio (Gemini via `agy` / Gemini API video) and tags each shot's kind, intensity, focus character, and credits/text rejects, plus the hook line, climax and outro. The result is validated in Rust.
+3. **Grammar** (`edit_grammar.rs` + `docs/edit-channel-dna.json`): HOOK → BUILD → DROP → MAIN → OUTRO, with the song's drop one beat after the hook line, beat-locked cuts, velocity-ramp knots per shot and a per-beat `fx.events` timeline.
+4. **Render** (`beat_fx.py` inside `seamless_engine.py`): shake and zoom punches with motion blur, flashes, ink impact frames, RGB split, flicker, glow, film burn, letterbox, section grades, kinetic name title, optical-flow slow motion, and frame-blended blur at speed.
+
+Options: `focus_character`, `duration_sec`, `music_url`, `hook: false`, `perception: false`, `web_lookup: false`, `quality`.
+
 ## MovieBox as an edit source (built in)
 
 Click **MovieBox** in the Inbox (or **Browse MovieBox** on the start screen) to search the MovieBox catalogue without leaving CutCraft:
