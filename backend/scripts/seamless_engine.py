@@ -56,6 +56,12 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 cv2.setNumThreads(4)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import beat_fx  # type: ignore  # per-beat effect timeline for channel edits
+except Exception:  # pragma: no cover
+    beat_fx = None  # type: ignore
+
 # =============================================================================
 # Easing
 # =============================================================================
@@ -159,6 +165,7 @@ class Look:
     cut_tilt: float = 1.6
     roll_sway: float = 0.7
     ghost_trail: bool = False
+    max_gain: float = 1.65
 
 
 LOOKS: Dict[str, Look] = {
@@ -1026,7 +1033,7 @@ class ClipStream:
         if self.look.normalize > 0 and mean > 0.02:
             target_y = 0.34 if mean < 0.22 else self.look.target_luma
             gain = (target_y / mean) ** (0.55 * self.look.normalize)
-            gain = clamp(gain, 0.62, 1.65)
+            gain = clamp(gain, 0.62, self.look.max_gain)
         return build_grade_lut(self.look, gain)
 
     def _run(self) -> None:
@@ -1241,6 +1248,7 @@ class ClipPlan:
     need_lo: float = 0.0
     need_hi: float = 0.0
     stream: Optional[ClipStream] = None
+    knots: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
 
     @property
     def dur(self) -> float:
@@ -1249,6 +1257,15 @@ class ClipPlan:
     def src_time(self, t: float) -> Tuple[float, float]:
         """Map timeline time -> (source time, instantaneous speed). Extrapolates past edges (handles)."""
         span = max(0.04, self.src_out - self.src_in)
+        if self.knots is not None:
+            # absolute speed knots from the edit grammar (velocity ramps / twixtor holds)
+            ku, ks, kv = self.knots
+            u = (t - self.start) / self.dur
+            if u < 0.0:
+                return self.src_in + (t - self.start) * float(kv[0]), float(kv[0])
+            if u > 1.0:
+                return self.src_in + float(ks[-1]) * self.dur + (t - self.end) * float(kv[-1]), float(kv[-1])
+            return self.src_in + float(np.interp(u, ku, ks)) * self.dur, float(np.interp(u, ku, kv))
         if self.ramp:
             u = (t - self.start) / self.dur
             if u < 0.0:
@@ -1365,6 +1382,17 @@ def render(spec_path: str, out_path: str) -> None:
         look_overrides["roll_sway"] = look.roll_sway * 0.65
     if look_overrides:
         look = Look(**{**look.__dict__, **look_overrides})
+    channel = str(fx.get("mode") or "") == "channel" and beat_fx is not None
+    if channel:
+        # Channel edits: every hit comes from the explicit fx.events timeline (beat_fx.py);
+        # disable the style-level automatic shake/bump/chroma/flash so nothing double-fires.
+        look = Look(
+            "channel", contrast=1.05, saturation=1.02, target_luma=0.42, normalize=0.55, vignette=0.30,
+            grain=3.0, glow=0.0, bump=0.0, shake=0.0, handheld=0.0, chroma=0, caption="bold",
+            caption_pos="center", accent_rgb=(255, 255, 255), shutter=1.0, flow=True, drift=0.035,
+            flash_on_drop=False, strobe=False, impact_frames=False, caption_anim="word_pop",
+            cut_snap=0.0, cut_tilt=0.0, roll_sway=0.0, ghost_trail=False, max_gain=2.2,
+        )
     bw_post_drop = bool(fx.get("bw_post_drop", False))
     bw_to_color = bool(fx.get("bw_to_color", False))
     quality = str(spec.get("quality") or ("preview" if spec.get("fast_preview") else "final"))
@@ -1397,6 +1425,9 @@ def render(spec_path: str, out_path: str) -> None:
             idx=i, clip=c, asset=a, start=st, end=en, src_in=s_in, src_out=max(s_in + 0.05, s_out),
             speed=spd, ramp=bool(cf.get("ramp")), drift=str(cf.get("drift") or drifts[i % len(drifts)]),
         ))
+        kn = cf.get("ramp_knots")
+        if beat_fx is not None and isinstance(kn, list) and len(kn) >= 2 and cf.get("ramp"):
+            plans[-1].knots = beat_fx.knots_curve(kn)
 
     total = float(tl.get("duration_sec") or 0.0)
     total = max(total, plans[-1].end) if total <= 0.1 else min(total, max(p.end for p in plans))
@@ -1470,6 +1501,17 @@ def render(spec_path: str, out_path: str) -> None:
         frac = pos - i0
         is_dlg = "dialogue" in str(p.clip.get("label") or "").lower()
         # Never run optical flow on dialogue shots (warps mouths); only on true speed-ramps when dims match
+        if p.knots is not None and not is_dlg and spd > 1.6:
+            # velocity segments: blend the source frames swept during this output frame (shutter blur)
+            n = int(clamp(round(spd * st.fps / fps * 1.6), 2, 5))
+            acc = st.get(i0).astype(np.float32)
+            got = 1
+            for j in range(1, n):
+                fj = st.get(i0 + j)
+                if fj.shape == acc.shape:
+                    acc += fj
+                    got += 1
+            return (acc / got).astype(np.uint8), spd
         if flow is not None and not is_dlg and (p.ramp or abs(spd) < 0.90) and 0.12 < frac < 0.88:
             a = st.get(i0)
             b = st.get(i0 + 1)
@@ -1602,6 +1644,7 @@ def render(spec_path: str, out_path: str) -> None:
             impacts.append((c.time, 0.72 if c.kind in ("punch", "flash", "glitch", "rebound_swing") else 0.54))
     bump_beats = [b for b in beats if look.bump_all_beats or b >= drop - 0.05]
     noise_x, noise_y, noise_r = Noise1D(11), Noise1D(23), Noise1D(37)
+    fxtl = beat_fx.FxTimeline(fx, W, H, fps) if channel else None
 
     # ---- encoder -------------------------------------------------------------
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1690,6 +1733,12 @@ def render(spec_path: str, out_path: str) -> None:
             ty += amp * noise_y(t, hz)
             rot += (look.shake * shake_env * 1.6 + look.handheld * 0.25) * noise_r(t, hz)
             sm += 0.02 * shake_env  # cover reflect edges while shaking
+        if fxtl is not None:
+            c_sm, c_rot, c_tx, c_ty = fxtl.camera(t)
+            sm *= c_sm
+            rot += c_rot
+            tx += c_tx
+            ty += c_ty
         return sm, rot, tx, ty, chroma, flash
 
     def clip_at(t: float) -> int:
@@ -2063,6 +2112,11 @@ def render(spec_path: str, out_path: str) -> None:
                         frame = radial_zoom_blur(frame, 0.38 * (1.0 - x / 0.045), samples=4)
 
         sm, rot, tx, ty, chroma, flash = global_motion(t)
+        if fxtl is not None:
+            bdx, bdy, bds = fxtl.camera_blur(t, dt)
+            frame = fxtl.motion_blur(frame, bdx, bdy, bds)
+            frame = fxtl.grade(frame, t)
+            frame = fxtl.post(frame, t)
         # strobe on the drop for strobe styles
         if look.strobe and 0 <= t - drop < 0.28 and int((t - drop) * fps) % 4 == 1:
             flash = max(flash, 0.55)
@@ -2208,6 +2262,9 @@ def render(spec_path: str, out_path: str) -> None:
                     overlay_bgra(frame, l2, W // 2, cy, op)
                     break
 
+        if fxtl is not None:
+            frame = fxtl.title(frame, t)
+            frame = fxtl.flash(frame, t)
         flash_total = clamp(flash + extra_flash, 0.0, 1.0)
         if flash_total > 0:
             frame = screen_white(frame, flash_total)

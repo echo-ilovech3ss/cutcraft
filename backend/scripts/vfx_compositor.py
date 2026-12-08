@@ -15,6 +15,7 @@ import concurrent.futures
 import json
 import math
 import os
+import re
 import queue
 import subprocess
 import sys
@@ -1198,6 +1199,7 @@ def build_ffmpeg_audio_args(
         src_out: Optional[float]
         volume_db: float
         role: str  # "music" | "dialogue" | "sfx"
+        lowpass_hz: float = 0.0
 
     events: List[AudioEvent] = []
     audio_probe_cache: Dict[str, bool] = {}
@@ -1233,7 +1235,9 @@ def build_ffmpeg_audio_args(
             clabel = str(clip.get("label") or "").lower()
             cid = str(clip.get("id") or "").lower()
             is_dlg = "dialogue" in tname or "dialogue" in cname or "dialogue" in clabel or cid.startswith("a3-")
-            events.append(AudioEvent(p, s_start, src_in, src_out, vol_db, role=("dialogue" if is_dlg else "music")))
+            lp_m = re.search(r"lowpass (\d+)", clabel)
+            events.append(AudioEvent(p, s_start, src_in, src_out, vol_db, role=("dialogue" if is_dlg else "music"),
+                                     lowpass_hz=float(lp_m.group(1)) if lp_m else 0.0))
 
     # 2. Auto-SFX cues from spec.json
     for cue in sfx_cues or []:
@@ -1300,6 +1304,9 @@ def build_ffmpeg_audio_args(
             chain.append("acompressor=threshold=-16dB:ratio=3.0:attack=8:release=110:makeup=2.2")
             win_len = (ev.src_out - ev.src_in) if (ev.src_in is not None and ev.src_out is not None) else 4.0
             dlg_windows.append((max(0.0, ev.start_sec - 0.10), min(total_dur, ev.start_sec + win_len + 0.08)))
+        if ev.lowpass_hz > 40:
+            # muffled "under water" music under the hook line, opens up on the build
+            chain.append(f"lowpass=f={ev.lowpass_hz:.0f}:p=2")
         if abs(ev.volume_db) > 0.05:
             chain.append(f"volume={ev.volume_db:.2f}dB")
         delay_ms = int(round(ev.start_sec * 1000.0))
