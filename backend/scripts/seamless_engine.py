@@ -262,16 +262,16 @@ LOOK_ALIASES = {
 
 # Default transition palettes per style when the spec doesn't provide cuts.
 DEFAULT_PALETTES: Dict[str, Dict[str, List[str]]] = {
-    "velocity": {"pre": ["zoom_in", "whip_left", "zoom_blur"], "drop": ["flash"], "post": ["rebound_swing", "wave_ripple", "zoom_blur", "whip_mirror_v", "punch", "spin_cw"]},
-    "smooth": {"pre": ["zoom_in", "whip_left", "rebound_swing", "spin_cw"], "drop": ["bloom_flash"], "post": ["whip_right", "wave_ripple", "zoom_blur", "spin_ccw", "whip_mirror_v", "zoom_out"]},
-    "cinematic": {"pre": ["dissolve", "bloom_flash", "rebound_swing"], "drop": ["flash"], "post": ["wave_ripple", "whip_mirror_v", "zoom_blur", "punch", "split_slide", "flash"]},
-    "dark_psych": {"pre": ["dip", "dissolve", "bloom_flash"], "drop": ["flash"], "post": ["zoom_blur", "wave_ripple", "flash", "rebound_swing", "punch"]},
-    "hype": {"pre": ["whip_left", "zoom_blur", "punch"], "drop": ["flash"], "post": ["rebound_swing", "punch", "glitch", "whip_mirror_h", "wave_ripple", "split_slide"]},
-    "aesthetic": {"pre": ["bloom_flash", "dissolve", "blur"], "drop": ["bloom_flash"], "post": ["bloom_flash", "wave_ripple", "dissolve", "zoom_out"]},
-    "anime": {"pre": ["whip_left", "zoom_blur"], "drop": ["flash"], "post": ["rebound_swing", "punch", "flash", "wave_ripple", "zoom_blur", "glitch"]},
-    "horror": {"pre": ["dip", "dissolve"], "drop": ["glitch"], "post": ["glitch", "wave_ripple", "whip_mirror_v", "zoom_blur", "flash"]},
-    "meme": {"pre": ["punch", "rebound_swing"], "drop": ["punch"], "post": ["punch", "split_slide", "zoom_blur", "spin_cw", "whip_mirror_h"]},
-    "story": {"pre": ["rebound_swing", "whip_left", "zoom_in"], "drop": ["bloom_flash"], "post": ["whip_right", "wave_ripple", "zoom_blur", "punch", "whip_mirror_v"]},
+    "velocity": {"pre": ["cut", "zoom_in", "dissolve"], "drop": ["flash"], "post": ["punch", "zoom_blur", "flash", "zoom_in", "whip_left", "bloom_flash"]},
+    "smooth": {"pre": ["cut", "zoom_in", "dissolve"], "drop": ["bloom_flash"], "post": ["whip_right", "zoom_blur", "bloom_flash", "zoom_out", "punch"]},
+    "cinematic": {"pre": ["cut", "dissolve", "bloom_flash"], "drop": ["flash"], "post": ["flash", "zoom_blur", "punch", "bloom_flash", "zoom_in", "whip_right"]},
+    "dark_psych": {"pre": ["cut", "dip", "dissolve"], "drop": ["flash"], "post": ["zoom_blur", "flash", "punch", "bloom_flash", "zoom_in"]},
+    "hype": {"pre": ["cut", "whip_left", "zoom_blur"], "drop": ["flash"], "post": ["punch", "flash", "zoom_blur", "whip_left", "bloom_flash", "zoom_in"]},
+    "aesthetic": {"pre": ["bloom_flash", "dissolve", "blur"], "drop": ["bloom_flash"], "post": ["bloom_flash", "dissolve", "zoom_out", "luma_glow"]},
+    "anime": {"pre": ["whip_left", "zoom_blur"], "drop": ["flash"], "post": ["punch", "flash", "zoom_blur", "glitch", "whip_left"]},
+    "horror": {"pre": ["dip", "dissolve"], "drop": ["glitch"], "post": ["glitch", "zoom_blur", "flash", "whip_mirror_v"]},
+    "meme": {"pre": ["punch", "rebound_swing"], "drop": ["punch"], "post": ["punch", "split_slide", "zoom_blur", "whip_mirror_h"]},
+    "story": {"pre": ["cut", "dissolve", "zoom_in"], "drop": ["bloom_flash"], "post": ["flash", "zoom_blur", "punch", "bloom_flash", "whip_right"]},
 }
 
 DEFAULT_DURATIONS = {
@@ -403,7 +403,9 @@ def fade_black(frame: np.ndarray, amount: float) -> np.ndarray:
 # Typography
 # =============================================================================
 
+_REPO_FONTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "fonts"))
 FONT_DIRS = [
+    _REPO_FONTS,
     os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"),
     "/usr/share/fonts/truetype/dejavu",
     "/System/Library/Fonts",
@@ -411,12 +413,90 @@ FONT_DIRS = [
 ]
 
 FONT_CHOICES = {
-    "impact": ["impact.ttf", "Impact.ttf", "seguibl.ttf", "DejaVuSans-Bold.ttf"],
-    "bold": ["seguibl.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf", "Arial Bold.ttf"],
+    "impact": ["Montserrat-BlackItalic.ttf", "impact.ttf", "Impact.ttf", "seguibl.ttf", "DejaVuSans-Bold.ttf"],
+    "bold": ["Montserrat-ExtraBoldItalic.ttf", "Montserrat-ExtraBold.ttf", "seguibl.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"],
+    "viral_ae": ["Montserrat-ExtraBoldItalic.ttf", "Montserrat-BlackItalic.ttf", "arialbi.ttf", "GOTHICBI.TTF", "segoeuiz.ttf", "arialbd.ttf"],
     "serif": ["georgiab.ttf", "Georgia Bold.ttf", "DejaVuSerif-Bold.ttf"],
-    "white_red": ["georgiab.ttf", "Georgia Bold.ttf", "DejaVuSerif-Bold.ttf"],
-    "clean": ["segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"],
+    "white_red": ["Montserrat-ExtraBoldItalic.ttf", "georgiab.ttf", "Georgia Bold.ttf", "DejaVuSerif-Bold.ttf"],
+    "clean": ["Montserrat-ExtraBold.ttf", "Montserrat-Bold.ttf", "segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"],
 }
+
+_NEON_RED_WORDS = {
+    "AFRAID", "FEAR", "DEAD", "DIE", "KILL", "GUNS", "GUN", "FUCK", "FUCKING", "FCKING",
+    "BLOOD", "MANHUNTER", "HELL", "HURT", "DANGER", "DEVIL", "PAIN", "STOP", "NO", "NEVER",
+    "WORST", "BURN", "WAR", "SHOT", "MONSTER", "SHIT", "DAMN", "LIAR", "LIE", "END",
+}
+_NEON_GREEN_WORDS = {
+    "RING", "FLY", "GREEN", "POWER", "CHOSEN", "READY", "TRUST", "ARROGANCE", "IMPRESSED",
+    "YES", "HERO", "ALIVE", "MATTERED", "MATTER", "MINE", "STRONG", "REAL", "WIN", "SAVED",
+    "SAVE", "PROTECT", "PLANET", "TRAINING", "SIR",
+}
+_NEON_CYAN_WORDS = {
+    "WHO", "WHAT", "WHY", "QUESTION", "QUESTIONS", "UNKNOWN", "CLICK", "SECRET", "MIND",
+    "TRUTH", "ONE", "FIVE", "ALONE", "NOTHING", "ANYMORE", "FIRST", "NAME", "DELAWARE",
+    "OATH", "ANSWERS", "ANSWER",
+}
+_NEON_GOLD_WORDS = {
+    "LOVE", "HOPE", "PARENT", "PARENTS", "KID", "KIDS", "FATHER", "SON", "FOREVER", "HEART",
+    "SORRY", "GOD", "GOODBYE", "RISK", "WISDOM", "JUNIOR", "GROUND", "LIGHT",
+}
+
+
+def _viral_word_glow_rgb(raw_word: str, fallback: Tuple[int, int, int]) -> Optional[Tuple[int, int, int]]:
+    tok = "".join(ch for ch in raw_word.upper() if ch.isalpha())
+    if not tok:
+        return None
+    if tok in _NEON_RED_WORDS:
+        return (255, 52, 74)
+    if tok in _NEON_GREEN_WORDS:
+        return (46, 255, 138)
+    if tok in _NEON_CYAN_WORDS:
+        return (62, 226, 255)
+    if tok in _NEON_GOLD_WORDS:
+        return (255, 206, 72)
+    return None
+
+
+def _render_neon_word_bgra(wd: str, font: ImageFont.ImageFont, size: int, glow_rgb: Optional[Tuple[int, int, int]]) -> np.ndarray:
+    """After-Effects Deep-Glow style transparent word sprite: soft depth shadow + dual-pass colored neon bloom + crisp core."""
+    tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
+    pad = max(18, int(size * 0.42))
+    ww = int(math.ceil(tmp.textlength(wd, font=font))) + pad * 2
+    wh = int(size * 1.45) + pad * 2
+    sh = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    gl_wide = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    gl_tight = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    core = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+
+    tx = pad
+    ty = pad
+    # 1. Soft dark depth shadow (gives legibility on bright frames without ugly cartoon stroke boxes)
+    ImageDraw.Draw(sh).text((tx, ty + max(2, size // 18)), wd, font=font, fill=(0, 0, 0, 215))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=max(3, size // 13)))
+
+    # 2. Multi-pass AE Deep Glow halo
+    if glow_rgb is not None:
+        r, g, b = glow_rgb
+        ImageDraw.Draw(gl_wide).text((tx, ty), wd, font=font, fill=(r, g, b, 215))
+        gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(8, size // 5)))
+        ImageDraw.Draw(gl_tight).text((tx, ty), wd, font=font, fill=(min(255, r + 40), min(255, g + 40), min(255, b + 40), 230))
+        gl_tight = gl_tight.filter(ImageFilter.GaussianBlur(radius=max(3, size // 14)))
+        # Bright neon-tinted hot core (very luminous, like After Effects Deep Glow)
+        core_fill = (min(255, int(r * 0.52 + 135)), min(255, int(g * 0.52 + 135)), min(255, int(b * 0.52 + 135)), 255)
+    else:
+        ImageDraw.Draw(gl_wide).text((tx, ty), wd, font=font, fill=(215, 232, 255, 130))
+        gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(6, size // 7)))
+        ImageDraw.Draw(gl_tight).text((tx, ty), wd, font=font, fill=(255, 255, 255, 110))
+        gl_tight = gl_tight.filter(ImageFilter.GaussianBlur(radius=max(2, size // 20)))
+        core_fill = (255, 255, 255, 255)
+
+    # 3. Crisp text core with subtle 1px anti-alias dark rim
+    ImageDraw.Draw(core).text((tx, ty), wd, font=font, fill=core_fill, stroke_width=max(1, size // 44), stroke_fill=(0, 0, 0, 185))
+
+    comp = Image.alpha_composite(sh, gl_wide)
+    comp = Image.alpha_composite(comp, gl_tight)
+    comp = Image.alpha_composite(comp, core)
+    return cv2.cvtColor(np.array(comp, dtype=np.uint8), cv2.COLOR_RGBA2BGRA)
 
 
 def load_font(kind: str, size: int) -> ImageFont.ImageFont:
@@ -436,10 +516,10 @@ def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pi
     if not text:
         return None
     kind = look.caption
-    upper = False if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook) or glow_pill)
+    upper = True if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook) or glow_pill)
     disp = text.upper() if upper else text
     if spoken_mode:
-        base_scale = 0.056
+        base_scale = 0.052
     else:
         base_scale = (
             0.082 if kind == "impact"
@@ -448,10 +528,16 @@ def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pi
                         else (0.052 if kind == "bold" and look.caption_pos == "top_bar" else 0.054)))
         )
     size = int(w * base_scale)
-    font = load_font("clean" if spoken_mode else kind, size)
+    font = load_font("viral_ae" if spoken_mode else kind, size)
     max_w = int(w * 0.84)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
     words = disp.split()
+    if spoken_mode and len(words) == 1:
+        kw_rgb = _viral_word_glow_rgb(words[0], look.accent_rgb) or (
+            look.accent_rgb if (0.299 * look.accent_rgb[0] + 0.587 * look.accent_rgb[1] + 0.114 * look.accent_rgb[2]) >= 120 else (255, 206, 72)
+        )
+        big_font = load_font("viral_ae", int(w * 0.064))
+        return _render_neon_word_bgra(words[0], big_font, int(w * 0.064), kw_rgb)
     lines: List[str] = []
     cur = ""
     for wd in words:
@@ -524,11 +610,11 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
     if not text:
         return None
     kind = look.caption
-    upper = False if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook))
+    upper = True if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook))
     disp = text.upper() if upper else text
-    base_scale = 0.056 if spoken_mode else (0.050 if kind in ("bold", "clean") else (0.052 if kind == "white_red" else 0.050))
+    base_scale = 0.052 if spoken_mode else (0.050 if kind in ("bold", "clean") else (0.052 if kind == "white_red" else 0.050))
     size = int(w * base_scale)
-    font = load_font("clean" if spoken_mode else kind, size)
+    font = load_font("viral_ae" if spoken_mode else kind, size)
     max_w = int(w * 0.82)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
     words = disp.split()
@@ -569,19 +655,26 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
         x_cursor = (w - lw) / 2.0
         y_top = 6 + pad_y + li * line_h
         for j, wd in enumerate(ln):
-            ww = int(math.ceil(tmp.textlength(wd, font=font))) + stroke * 4 + 8
-            wh = int(size * 1.38) + stroke * 2
-            w_img = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
-            w_sh = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
-            wd_draw = ImageDraw.Draw(w_img)
-            ws_draw = ImageDraw.Draw(w_sh)
-            highlight = (not spoken_mode and wd == longest and len(longest) > 3) or (spoken_mode and li == len(lines) - 1 and j == len(ln) - 1 and len(wd) >= 4) or (kind == "white_red" and li == len(lines) - 1 and j == len(ln) - 1)
-            fill = accent if highlight else (255, 255, 255, 255)
-            ws_draw.text((stroke * 2 + 4, stroke + 3), wd, font=font, fill=(0, 0, 0, 210))
-            wd_draw.text((stroke * 2 + 4, stroke), wd, font=font, fill=fill, stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
-            w_sh = w_sh.filter(ImageFilter.GaussianBlur(radius=2))
-            comp = Image.alpha_composite(w_sh, w_img)
-            bgra = cv2.cvtColor(np.array(comp, dtype=np.uint8), cv2.COLOR_RGBA2BGRA)
+            if spoken_mode:
+                kw_rgb = _viral_word_glow_rgb(wd, look.accent_rgb)
+                if kw_rgb is None and li == len(lines) - 1 and j == len(ln) - 1 and len(wd) >= 4:
+                    # Subtle colored glow on phrase-ending punch word if no keyword matched
+                    kw_rgb = look.accent_rgb if (0.299 * r_a + 0.587 * g_a + 0.114 * b_a) >= 120 else (255, 206, 72)
+                bgra = _render_neon_word_bgra(wd, font, size, kw_rgb)
+            else:
+                ww = int(math.ceil(tmp.textlength(wd, font=font))) + stroke * 4 + 8
+                wh = int(size * 1.38) + stroke * 2
+                w_img = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+                w_sh = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+                wd_draw = ImageDraw.Draw(w_img)
+                ws_draw = ImageDraw.Draw(w_sh)
+                highlight = (wd == longest and len(longest) > 3) or (kind == "white_red" and li == len(lines) - 1 and j == len(ln) - 1)
+                fill = accent if highlight else (255, 255, 255, 255)
+                ws_draw.text((stroke * 2 + 4, stroke + 3), wd, font=font, fill=(0, 0, 0, 210))
+                wd_draw.text((stroke * 2 + 4, stroke), wd, font=font, fill=fill, stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
+                w_sh = w_sh.filter(ImageFilter.GaussianBlur(radius=2))
+                comp = Image.alpha_composite(w_sh, w_img)
+                bgra = cv2.cvtColor(np.array(comp, dtype=np.uint8), cv2.COLOR_RGBA2BGRA)
             word_w = tmp.textlength(wd, font=font)
             word_cx = int(round(x_cursor + word_w * 0.5))
             word_cy = int(round(y_top + size * 0.52))
@@ -745,6 +838,7 @@ def overlay_bgra(canvas: np.ndarray, layer: np.ndarray, cx: int, cy: int, opacit
 # =============================================================================
 
 _FACE = None
+_PROFILE_FACE = None
 
 
 def _face_detector():
@@ -756,6 +850,17 @@ def _face_detector():
         except Exception:
             _FACE = False
     return _FACE
+
+
+def _profile_detector():
+    global _PROFILE_FACE
+    if _PROFILE_FACE is None:
+        try:
+            path = os.path.join(cv2.data.haarcascades, "haarcascade_profileface.xml")
+            _PROFILE_FACE = cv2.CascadeClassifier(path)
+        except Exception:
+            _PROFILE_FACE = False
+    return _PROFILE_FACE
 
 
 _ACTIVE_CACHE: Dict[str, Tuple[int, int, int, int]] = {}
@@ -829,8 +934,8 @@ def analyze_reframe_center(path: str, start: float, dur: float, src_w: int, src_
         cmd = [
             "ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-i", path,
             "-t", f"{max(0.3, dur):.3f}",
-            "-vf", f"crop={aw_}:{ah_}:{ax}:{ay},fps={min(4.0, 5.0 / max(0.4, dur)):.3f},scale={aw}:{ah}",
-            "-frames:v", "5", "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+            "-vf", f"crop={aw_}:{ah_}:{ax}:{ay},fps={min(4.0, 8.0 / max(0.4, dur)):.3f},scale={aw}:{ah}",
+            "-frames:v", "8", "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
         ]
         raw = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout
         fsz = aw * ah * 3
@@ -839,13 +944,24 @@ def analyze_reframe_center(path: str, start: float, dur: float, src_w: int, src_
             return 0.5
         frames = [np.frombuffer(raw[i * fsz:(i + 1) * fsz], np.uint8).reshape(ah, aw, 3) for i in range(n)]
         det = _face_detector()
+        pdet = _profile_detector()
         centers: List[Tuple[float, float]] = []
-        if det:
-            for f in frames:
-                g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
-                faces = det.detectMultiScale(g, scaleFactor=1.15, minNeighbors=5, minSize=(ah // 10, ah // 10))
+        for f in frames:
+            g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+            if det:
+                faces = det.detectMultiScale(g, scaleFactor=1.12, minNeighbors=4, minSize=(ah // 11, ah // 11))
                 for (x, y, fw, fh) in faces:
+                    centers.append(((x + fw / 2.0) / aw, float(fw * fh) * 1.4))
+            if pdet:
+                pfaces = pdet.detectMultiScale(g, scaleFactor=1.15, minNeighbors=4, minSize=(ah // 11, ah // 11))
+                for (x, y, fw, fh) in pfaces:
                     centers.append(((x + fw / 2.0) / aw, float(fw * fh)))
+                # Also check mirrored profile (actor facing right)
+                g_flip = cv2.flip(g, 1)
+                pfaces_r = pdet.detectMultiScale(g_flip, scaleFactor=1.15, minNeighbors=4, minSize=(ah // 11, ah // 11))
+                for (x, y, fw, fh) in pfaces_r:
+                    cx_orig = (aw - (x + fw / 2.0)) / aw
+                    centers.append((cx_orig, float(fw * fh)))
         if centers:
             tot = sum(wt for _, wt in centers)
             return clamp(sum(c * wt for c, wt in centers) / max(tot, 1e-6), 0.0, 1.0)
@@ -988,7 +1104,10 @@ class ClipStream:
             f = bg
         if self.lut is None:
             self.lut = self._clip_lut(f)
-        return cv2.LUT(f, self.lut)
+        graded = cv2.LUT(f, self.lut)
+        # Topaz-style micro-contrast clarity unsharp mask for crisp cinema portraits
+        blur = cv2.GaussianBlur(graded, (0, 0), 1.3)
+        return cv2.addWeighted(graded, 1.26, blur, -0.26, 0)
 
     def _clip_lut(self, f: np.ndarray) -> np.ndarray:
         g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
@@ -1471,7 +1590,7 @@ def render(spec_path: str, out_path: str) -> None:
             continue
         txt = str(cap.get("text") or "")
         if spoken_mode:
-            cy = int(H * 0.79)
+            cy = int(H * 0.61)
         elif look.caption_pos == "dark_box":
             cy = int(H * 0.145) if idx_cap == 0 else int(H * 0.80)
         elif look.caption_pos == "top_bar":
@@ -1970,7 +2089,7 @@ def render(spec_path: str, out_path: str) -> None:
                     frame = warp(frame, affine(W, H, s, r, 0, 0))
                     if x < 0.055:
                         frame = radial_zoom_blur(frame, 0.55 * (1.0 - x / 0.055), samples=4)
-                elif look.cut_snap > 0.01 and pc.kind not in ("dissolve", "luma_glow", "bloom_flash", "blur") and 0 <= x < 0.28:
+                elif look.cut_snap > 0.01 and pc.kind not in ("cut", "dissolve", "luma_glow", "bloom_flash", "blur") and 0 <= x < 0.28:
                     s = 1.0 + look.cut_snap * math.exp(-x * 14.0) * math.cos(x * 24.0)
                     r = (look.cut_tilt if ci % 2 == 0 else -look.cut_tilt) * math.exp(-x * 13.0)
                     frame = warp(frame, affine(W, H, s, r, 0, 0))
@@ -2075,13 +2194,22 @@ def render(spec_path: str, out_path: str) -> None:
                 for ws in wc.words:
                     if frac >= ws.trigger_frac:
                         w_age = max(0.0, age - ws.trigger_frac * dur_c)
-                        w_s = 0.45 + 0.55 * ease_out_back(clamp(w_age / 0.085, 0.0, 1.0), 1.5)
+                        if spoken_mode:
+                            # Smooth AE kinetic reveal: subtle settle + fade + slight upward drift (no cartoon bounce)
+                            p_in = ease_out_cubic(clamp(w_age / 0.11, 0.0, 1.0))
+                            w_s = 1.09 - 0.09 * p_in
+                            w_op = op * clamp(w_age / 0.075, 0.0, 1.0)
+                            dy = int(round((1.0 - p_in) * (H * 0.007)))
+                        else:
+                            w_s = 0.45 + 0.55 * ease_out_back(clamp(w_age / 0.085, 0.0, 1.0), 1.5)
+                            w_op = op
+                            dy = 0
                         spr = ws.bgra
-                        if abs(w_s - 1.0) > 0.02:
+                        if abs(w_s - 1.0) > 0.015:
                             sw_ = max(2, int(spr.shape[1] * w_s))
                             sh_ = max(2, int(spr.shape[0] * w_s))
                             spr = cv2.resize(spr, (sw_, sh_), interpolation=cv2.INTER_LINEAR)
-                        overlay_bgra(frame, spr, pill_x0 + ws.cx, y_pill_top + ws.cy, op)
+                        overlay_bgra(frame, spr, pill_x0 + ws.cx, y_pill_top + ws.cy + dy, w_op)
                 drew_caption = True
                 break
         if not drew_caption:
@@ -2102,7 +2230,7 @@ def render(spec_path: str, out_path: str) -> None:
                         M = cv2.getRotationMatrix2D((lw2 * 0.5, lh2 * 0.5), ang, 1.0)
                         l2 = cv2.warpAffine(l2, M, (lw2, lh2), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
                     if spoken_mode:
-                        cy = int(H * 0.79)
+                        cy = int(H * 0.61)
                     elif look.caption_pos == "dark_box":
                         cy = int(H * 0.145) if (is_hook and top_title_lay is None) else int(H * 0.80)
                     elif look.caption_pos == "top_bar":

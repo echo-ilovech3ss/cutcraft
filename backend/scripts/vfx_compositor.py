@@ -1294,11 +1294,12 @@ def build_ffmpeg_audio_args(
         chain.append("asetpts=PTS-STARTPTS")
         chain.append("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo")
         if ev.role == "dialogue":
-            # Clean spoken clarity: roll off low rumble and bring dialogue level up clearly
+            # Crisp viral-edit vocal presence: roll off rumble, boost 2.8kHz intelligibility, compress tightly
             chain.append("highpass=f=85")
-            chain.append("acompressor=threshold=-16dB:ratio=2.5:attack=10:release=140:makeup=1.8")
+            chain.append("equalizer=f=2800:width_type=o:width=1.4:g=2.5")
+            chain.append("acompressor=threshold=-16dB:ratio=3.0:attack=8:release=110:makeup=2.2")
             win_len = (ev.src_out - ev.src_in) if (ev.src_in is not None and ev.src_out is not None) else 4.0
-            dlg_windows.append((max(0.0, ev.start_sec - 0.12), min(total_dur, ev.start_sec + win_len + 0.12)))
+            dlg_windows.append((max(0.0, ev.start_sec - 0.10), min(total_dur, ev.start_sec + win_len + 0.08)))
         if abs(ev.volume_db) > 0.05:
             chain.append(f"volume={ev.volume_db:.2f}dB")
         delay_ms = int(round(ev.start_sec * 1000.0))
@@ -1326,7 +1327,7 @@ def build_ffmpeg_audio_args(
         duck_expr = "+".join(f"between(t,{st:.3f},{en:.3f})" for (st, en) in dlg_windows) or "0"
         filter_parts.append(
             f"{mus_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
-            f"volume='if({duck_expr},0.32,1.0)':eval=frame[mus_pad]"
+            f"volume='if({duck_expr},0.28,1.0)':eval=frame[mus_pad]"
         )
 
         if len(dlg_labels) == 1:
@@ -1360,7 +1361,7 @@ def build_ffmpeg_audio_args(
         joined = "".join(final_mix_inputs)
         filter_parts.append(
             f"{joined}amix=inputs={len(final_mix_inputs)}:duration=longest:dropout_transition=0:normalize=0,"
-            f"alimiter=limit=0.95,apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
+            f"volume=2.2dB,alimiter=limit=0.96:level=disabled,apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )
 

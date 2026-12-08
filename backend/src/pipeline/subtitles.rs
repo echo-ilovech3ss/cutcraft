@@ -650,9 +650,181 @@ fn mundane_penalty(text: &str) -> f64 {
     const MUNDANE: &[&str] = &[
         "football", "jeans", "creamer", "sandwich", "pizza", "breakfast", "bacon",
         "menu", "stoked", "bucks", "hundred thousand", "insurance", "owe me this",
-        "good morning", "check it out", "drop me off",
+        "good morning", "check it out", "drop me off", "eggshells", "t-shirt",
+        "homework", "test next week", "end of class", "seven minutes", "finish up quick",
     ];
     MUNDANE.iter().filter(|m| low.contains(*m)).count() as f64 * 4.5
+}
+
+/// Detects studio bumper intros (e.g. HBO/Max/Netflix/Apple TV+ in the first 18s) and
+/// opening title credit sequences (long silent gaps >= 28s in the first 35% of an episode
+/// or explicit credit lines) so hero-clip mining NEVER picks logo or credit frames.
+pub fn detect_intro_and_credit_windows(lines: &[TimedLine], asset_dur: f64) -> Vec<(f64, f64)> {
+    let mut windows: Vec<(f64, f64)> = Vec::new();
+    if asset_dur >= 120.0 {
+        windows.push((0.0, 18.0));
+    }
+    if lines.is_empty() || asset_dur < 60.0 {
+        return windows;
+    }
+
+    const CREDIT_MARKERS: &[&str] = &[
+        "created for television",
+        "directed by",
+        "written by",
+        "executive producer",
+        "co-executive producer",
+        "original series",
+        "based on the",
+        "starring",
+        "music by",
+        "edited by",
+        "hbo",
+    ];
+
+    let early_cap = (asset_dur * 0.42).min(480.0);
+    let mut prev_end = 0.0f64;
+    for l in lines {
+        let low = l.text.to_ascii_lowercase();
+        if CREDIT_MARKERS.iter().any(|m| low.contains(m)) {
+            windows.push(((l.start_sec - 2.0).max(0.0), (l.end_sec + 4.0).min(asset_dur)));
+        }
+        // Long silent block in the first 42% of an episode = opening credits / title sequence
+        if l.start_sec <= early_cap && (l.start_sec - prev_end) >= 28.0 {
+            let g_st = if prev_end <= 1.0 { 0.0 } else { prev_end + 1.5 };
+            let g_en = (l.start_sec - 1.5).max(g_st + 1.0);
+            if g_en > g_st + 4.0 {
+                windows.push((g_st, g_en));
+            }
+        }
+        if l.end_sec > prev_end {
+            prev_end = l.end_sec;
+        }
+    }
+
+    // Merge overlapping windows
+    windows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (st, en) in windows {
+        if let Some(last) = merged.last_mut() {
+            if st <= last.1 + 1.0 {
+                last.1 = last.1.max(en);
+                continue;
+            }
+        }
+        merged.push((st, en));
+    }
+    merged
+}
+
+/// Viral Scene-to-Drop selector (replicating high-retention film/TV Shorts):
+/// Picks ONE continuous, unbroken emotional or dramatic dialogue scene (12s..max_scene_sec)
+/// that starts cleanly on a full thought and culminates on a sharp mic-drop punchline,
+/// skipping studio intros, opening credits, and mundane filler chatter.
+pub fn extract_viral_scene_to_drop(
+    lines: &[TimedLine],
+    asset_dur: f64,
+    max_scene_sec: f64,
+) -> Option<DialogueBeat> {
+    if lines.is_empty() {
+        return None;
+    }
+    let blocked = detect_intro_and_credit_windows(lines, asset_dur);
+    let safe_lines: Vec<TimedLine> = lines
+        .iter()
+        .filter(|l| {
+            !blocked
+                .iter()
+                .any(|&(bs, be)| l.end_sec > bs && l.start_sec < be && bs < 20.0)
+        })
+        .cloned()
+        .collect();
+    let scenes = build_dialogue_scenes(&safe_lines, asset_dur);
+    let hi_dur = max_scene_sec.clamp(16.0, 38.0);
+    let mut best: Option<DialogueBeat> = None;
+
+    const CLIMAX_WORDS: &[&str] = &[
+        "afraid", "fear", "nothing", "dead", "die", "kill", "hell", "ring", "never",
+        "remember", "truth", "alone", "love", "sorry", "fly", "ready", "gun", "guns",
+        "blood", "monster", "hero", "unknown", "who", "survive", "burn", "fight",
+        "matter", "mattered", "save", "end", "stop", "anymore", "devil", "god",
+    ];
+
+    for sc in &scenes {
+        let n = sc.lines.len();
+        for i in 0..n {
+            let first = &sc.lines[i];
+            if !starts_complete_sentence(&first.text, &first.text) {
+                continue;
+            }
+            let st = first.start_sec;
+            let mut combined = first.text.clone();
+            for j in i..(i + 14).min(n) {
+                if j > i {
+                    let prev = &sc.lines[j - 1];
+                    let nxt = &sc.lines[j];
+                    if (nxt.start_sec - prev.end_sec) > 4.2 {
+                        break;
+                    }
+                    combined.push(' ');
+                    combined.push_str(&nxt.text);
+                }
+                let en = sc.lines[j].end_sec;
+                let dur = en - st;
+                if dur < 11.0 {
+                    continue;
+                }
+                if dur > hi_dur {
+                    break;
+                }
+                let last_txt = &sc.lines[j].text;
+                let end_ok = ends_complete_sentence(last_txt);
+                let last_low = last_txt.to_ascii_lowercase();
+                let comb_low = combined.to_ascii_lowercase();
+                let climax_hits = CLIMAX_WORDS
+                    .iter()
+                    .filter(|w| last_low.contains(*w))
+                    .count() as f64;
+                let scene_climax = CLIMAX_WORDS
+                    .iter()
+                    .filter(|w| comb_low.contains(*w))
+                    .count() as f64;
+                let turn_count = (j - i + 1) as f64;
+                // Sweet spot: 17s-28s unbroken scene ending on an iconic line
+                let len_bonus = if (17.0..=28.0).contains(&dur) {
+                    4.2
+                } else if (13.0..=33.0).contains(&dur) {
+                    2.4
+                } else {
+                    0.5
+                };
+                let mut sc_val = score_dialogue_text(&combined, 4.2, true)
+                    + len_bonus
+                    + (turn_count.min(8.0) * 0.55)
+                    + (climax_hits.min(3.0) * 2.6)
+                    + (scene_climax.min(6.0) * 1.1)
+                    + if end_ok { 2.8 } else { -3.5 }
+                    + if last_txt.contains('?') || last_txt.contains('!') { 1.4 } else { 0.0 }
+                    - mundane_penalty(&combined);
+                // Mild preference for clean opening/mid-episode dramatic setups over late random chatter
+                if st >= 18.0 && st <= 420.0 {
+                    sc_val += 0.9;
+                }
+                let replace = best.as_ref().map(|b| sc_val > b.score).unwrap_or(true);
+                if replace {
+                    best = Some(DialogueBeat {
+                        start_sec: round3(st),
+                        end_sec: round3(en),
+                        duration_sec: round3(dur),
+                        text: combined.clone(),
+                        score: sc_val,
+                        is_exchange: j > i,
+                    });
+                }
+            }
+        }
+    }
+    best
 }
 
 /// Groups chronological SRT cues (gap <= 3.0s, skipping stitch boundaries & stage directions)

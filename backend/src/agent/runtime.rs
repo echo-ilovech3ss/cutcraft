@@ -1233,17 +1233,19 @@ pub async fn curate_clip_sheet(
         ""
     };
     let system_prompt = format!(
-        "You are an elite viral film/TV video editor architecting a cohesive 60+ second `{style_preset}` story edit for Premiere Pro + After Effects.{vision_note}\n\
+        "You are an elite viral film/TV After Effects editor architecting a high-retention `{style_preset}` Scene-to-Drop Short/Reel.{vision_note}\n\
          You are given a chronological SCENE_SCRIPT (spoken episode lines with exact `[start-end]` timestamps) and a visual HERO SHOT SHEET (`#00..#35`).\n\
-         YOUR GOAL: Build an edit that ACTUALLY MAKES SENSE as one continuous emotional story (Setup -> Escalation -> Climax -> Cold Button) instead of random disconnected clips.\n\
-         RULES FOR `story_beats`:\n\
-         - Pick 3 to 4 continuous dialogue excerpts from SCENE_SCRIPT (`start_sec` to `end_sec`, 3.5s-11.5s each) in CHRONOLOGICAL order (`start_0 < start_1 < start_2`).\n\
-         - Every beat MUST start cleanly at the beginning of a thought (never `...` or mid-reply) and end on complete sentence punctuation (`.`, `?`, `!`).\n\
-         - Every beat MUST connect thematically to the core dramatic arc (do NOT mix tense drama with random mundane small-talk jokes).\n\
-         - For `selected_indices`: pick 14 to 24 matching intense character faces, confrontations, shadows, and action shot indices from HERO SHOT SHEET (avoid unrelated food/mundane tabletop B-roll).\n\
-         - Leave `top_title` and `bottom_tag` empty unless user explicitly asks for them, and leave `hook_captions` empty when SCENE_SCRIPT has dialogue (subtitles auto-sync verbatim to speech).\n\
+         VIRAL REEL ARCHITECTURE (exact proven Shorts structure):\n\
+         1. ONE CONTINUOUS ICONIC SCENE (`0:00` -> Beat Drop): Pick ONE unbroken, high-drama / emotional / badass dialogue scene from SCENE_SCRIPT (`14s` to `34s` continuous, `role: \"scene_to_drop\"`) that starts cleanly on a complete thought and ends RIGHT ON a devastating mic-drop line, threat, punchline, or emotional revelation (NEVER mundane breakfast/homework/small-talk!).\n\
+         2. HARD BEAT DROP -> PURE HERO VELOCITY MONTAGE: Right after that final mic-drop line, the music slams at full volume and the rest of the edit (`14s` to `22s`) is pure rapid-fire beat-locked character hero close-ups with ZERO dialogue interruptions!\n\
+         STRICT RULES:\n\
+         - In `story_beats`, return ONLY 1 continuous entry (`role: \"scene_to_drop\"`, 14s-34s) covering that unbroken buildup scene up to the exact mic-drop sentence.\n\
+         - Every beat MUST start at the beginning of a sentence (never `...`) and end cleanly on complete punctuation (`.`, `?`, `!`).\n\
+         - For `selected_indices`: pick 16 to 26 intense CHARACTER CLOSE-UP / HERO ACTION shots for the post-drop beat montage. STRICTLY REJECT any studio logos (HBO/Max/Netflix), opening credit title cards, empty hallways, or tabletop/food B-roll.\n\
+         - Set `target_duration_sec` to roughly `scene_duration + 18.0` (42.0 to 58.0s).\n\
+         - Leave `top_title`, `bottom_tag`, and `hook_captions` empty (center-chest glowing neon captions auto-sync verbatim to the actor's speech).\n\
          Respond ONLY with valid JSON:\n\
-         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence story arc summary\",\"story_beats\":[{{\"start_sec\":18.0,\"end_sec\":27.5,\"role\":\"act1_setup\"}},{{\"start_sec\":98.8,\"end_sec\":107.2,\"role\":\"act2_turn\"}}],\"selected_indices\":[0,2,5,8,11,14],\"target_duration_sec\":64.0,\"director_notes\":\"1-2 crisp sentences on pacing and grade\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}"
+         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence scene-to-drop arc\",\"story_beats\":[{{\"start_sec\":122.5,\"end_sec\":146.1,\"role\":\"scene_to_drop\"}}],\"selected_indices\":[0,2,5,8,11,14,17,19,22],\"target_duration_sec\":46.0,\"director_notes\":\"1-2 crisp sentences on drop alignment, pacing and grade\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}"
     );
 
     let user_prompt = format!(

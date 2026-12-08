@@ -1600,6 +1600,10 @@ async fn run_universal_edit(
             let path = &real_videos[c.asset_index].path;
             c.asset_index = video_probes.iter().position(|p| &p.path == path).unwrap_or(0);
         }
+        // Purge HBO/studio bumper logos and opening credit title sequences from hero montage pool
+        let dur_primary = video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0);
+        let excluded_windows = subtitles::detect_intro_and_credit_windows(&sub_lines, dur_primary);
+        clip_miner::filter_excluded_windows(&mut sh, &excluded_windows);
         sh
     };
     let kf_dir = job_dir.join("keyframes");
@@ -1745,10 +1749,6 @@ async fn run_universal_edit(
         .or_else(|| curated.as_ref().and_then(|c| c.target_duration_sec))
         .unwrap_or(style.target_sec)
         .clamp(6.0, 180.0);
-    let offset = bed
-        .as_ref()
-        .map(|b| edit_planner::choose_music_offset(b.duration_sec, drop_song, target, style.drop_ratio))
-        .unwrap_or(0.0);
     let sfx_bank = sfx::ensure_sfx_bank(&ctx.project_root);
     let seq_name = curated
         .as_ref()
@@ -1773,7 +1773,7 @@ async fn run_universal_edit(
                     let max_en = if dur0 > 10.0 { dur0 - 1.2 } else { dur0 };
                     let en = if dur0 > 0.5 { sb.end_sec.min(max_en) } else { sb.end_sec };
                     let d = en - st;
-                    if d < 1.8 || d > 15.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
+                    if d < 1.8 || d > 40.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
                         return None;
                     }
                     let txt = sub_lines
@@ -1795,8 +1795,25 @@ async fn run_universal_edit(
         })
         .unwrap_or_default();
     if story_beats.is_empty() {
-        story_beats = subtitles::extract_story_beats(&sub_lines, dur0, 6);
+        // Default to Viral Scene-to-Drop: 1 continuous emotional/dramatic scene ending on the beat drop
+        if let Some(viral_scene) = subtitles::extract_viral_scene_to_drop(&sub_lines, dur0, (target * 0.66).clamp(16.0, 34.0)) {
+            story_beats.push(viral_scene);
+        } else {
+            story_beats = subtitles::extract_story_beats(&sub_lines, dur0, 6);
+        }
     }
+    let effective_drop_ratio = if dialogue_hook
+        && story_beats.len() == 1
+        && story_beats[0].duration_sec >= 8.0
+    {
+        ((story_beats[0].duration_sec + 0.35).clamp(8.0, (target - 8.0).max(8.0)) / target).clamp(0.22, 0.78)
+    } else {
+        style.drop_ratio
+    };
+    let offset = bed
+        .as_ref()
+        .map(|b| edit_planner::choose_music_offset(b.duration_sec, drop_song, target, effective_drop_ratio))
+        .unwrap_or(0.0);
     let framing_override = opt_str(req, "framing");
     let animation_level = opt_str(req, "animation_level");
     let caption_anim = opt_str(req, "caption_anim");

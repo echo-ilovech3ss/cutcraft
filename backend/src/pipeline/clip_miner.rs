@@ -306,11 +306,17 @@ fn extract_candidates_from_streams(
     let min_frames = (MIN_WINDOW_SEC * fps).round().max(3.0) as usize;
     let max_frames = (MAX_WINDOW_SEC * fps).round().max(min_frames as f64 + 1.0) as usize;
     let target_frames = (TARGET_WINDOW_SEC * fps).round() as usize;
+    // Skip opening studio logos (HBO/Max/Netflix/Marvel/Apple TV+) on full episodes (>= 2 min)
+    let intro_floor_f = if duration_sec >= 120.0 {
+        (18.0 * fps).round() as usize
+    } else {
+        0usize
+    };
 
     let mut candidates: Vec<HeroCandidate> = Vec::new();
 
     for seg in cut_frames.windows(2) {
-        let raw_start = seg[0];
+        let raw_start = seg[0].max(intro_floor_f);
         let raw_end = seg[1];
         if raw_end <= raw_start {
             continue;
@@ -493,13 +499,21 @@ fn score_window(
         // Rich dark cinematic lighting (heroes, neon/lantern glow, moody shadows)
         drama += 0.06;
     }
-    drama = drama.clamp(0.0, 1.0);
-
-    let mood = classify_mood(avg_luma, contrast_score, motion_score, has_flash);
 
     let mid_f = ((start_f + end_f) / 2).min(metrics.len() - 1);
     let frame_bytes = w * h * 3;
     let mid_frame = &raw_rgb[mid_f * frame_bytes..(mid_f + 1) * frame_bytes];
+    // Boost human portrait / face close-ups in upper-center zone (YCbCr skin-tone cluster)
+    let skin_ratio = estimate_upper_center_skin_ratio(mid_frame, w, h);
+    if (0.04..=0.58).contains(&skin_ratio) {
+        drama += (skin_ratio * 0.42).min(0.16);
+    } else if skin_ratio < 0.008 && contrast_score > 0.45 && motion_score < 0.12 {
+        // Likely static graphic title card / studio logo / credit card
+        drama -= 0.18;
+    }
+    drama = drama.clamp(0.0, 1.0);
+
+    let mood = classify_mood(avg_luma, contrast_score, motion_score, has_flash);
     let framing = detect_candidate_framing(mid_frame, w, h, is_vertical, default_framing);
 
     let start_sec = round2((start_f as f64 / fps).clamp(0.0, duration_sec));
@@ -524,6 +538,59 @@ fn score_window(
         is_peak_action,
         has_flash,
     })
+}
+
+/// Purges mined hero candidates that fall inside studio bumper intros or opening credit sequences,
+/// keeping at least 6 candidates as a safety net if an entire source clip is silent.
+pub fn filter_excluded_windows(sheet: &mut ClipSheet, excluded: &[(f64, f64)]) {
+    if excluded.is_empty() || sheet.candidates.len() <= 6 {
+        return;
+    }
+    let filtered: Vec<HeroCandidate> = sheet
+        .candidates
+        .iter()
+        .filter(|c| {
+            !excluded
+                .iter()
+                .any(|&(es, ee)| c.end_sec > es && c.start_sec < ee)
+        })
+        .cloned()
+        .collect();
+    if filtered.len() >= 6 {
+        sheet.candidates = filtered;
+    }
+}
+
+fn estimate_upper_center_skin_ratio(rgb: &[u8], w: usize, h: usize) -> f64 {
+    if w < 4 || h < 4 || rgb.len() < w * h * 3 {
+        return 0.0;
+    }
+    let x0 = w / 5;
+    let x1 = (w * 4) / 5;
+    let y0 = h / 8;
+    let y1 = (h * 7) / 10;
+    let mut total = 0u32;
+    let mut skin = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let idx = (y * w + x) * 3;
+            let r = rgb[idx] as f64;
+            let g = rgb[idx + 1] as f64;
+            let b = rgb[idx + 2] as f64;
+            let y_l = 0.299 * r + 0.587 * g + 0.114 * b;
+            let cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            let cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+            if y_l > 35.0 && y_l < 235.0 && (77.0..=127.0).contains(&cb) && (133.0..=175.0).contains(&cr) {
+                skin += 1;
+            }
+            total += 1;
+        }
+    }
+    if total == 0 {
+        0.0
+    } else {
+        skin as f64 / total as f64
+    }
 }
 
 fn quick_window_drama(slice: &[FrameMetrics], has_audio_energy: bool) -> f64 {

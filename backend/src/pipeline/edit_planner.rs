@@ -63,13 +63,13 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.3s buildup → 0.5–0.8s rapid ramps & rebound bursts",
         caption_style_label: "Borderless impact pop words + glow",
         swatch: ["#0d1620", "#274056", "#ff453a"],
-        pre_shot_sec: 1.5,
-        post_shot_sec: 0.72,
-        drop_ratio: 0.195,
-        target_sec: 64.0,
-        pre: &["zoom_in", "whip_left", "zoom_blur"],
+        pre_shot_sec: 2.2,
+        post_shot_sec: 0.52,
+        drop_ratio: 0.52,
+        target_sec: 48.0,
+        pre: &["cut", "zoom_in", "dissolve"],
         drop: "flash",
-        post: &["rebound_swing", "wave_ripple", "zoom_blur", "whip_mirror_v", "punch", "spin_cw"],
+        post: &["punch", "zoom_blur", "flash", "zoom_in", "whip_left", "bloom_flash"],
         ramps: true,
         phrase_bursts: true,
         legacy_preset: "movie_edit",
@@ -86,13 +86,13 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.6s tension build → 0.85s beat-locked hits & ripples",
         caption_style_label: "Borderless word-by-word pop (never covers faces)",
         swatch: ["#0a151b", "#c9854c", "#ffc478"],
-        pre_shot_sec: 1.8,
-        post_shot_sec: 0.90,
-        drop_ratio: 0.17,
-        target_sec: 66.0,
-        pre: &["dissolve", "bloom_flash", "rebound_swing"],
+        pre_shot_sec: 2.4,
+        post_shot_sec: 0.62,
+        drop_ratio: 0.52,
+        target_sec: 48.0,
+        pre: &["cut", "dissolve", "bloom_flash"],
         drop: "flash",
-        post: &["wave_ripple", "whip_mirror_v", "zoom_blur", "punch", "split_slide", "flash"],
+        post: &["flash", "zoom_blur", "punch", "bloom_flash", "zoom_in", "whip_right"],
         ramps: true,
         phrase_bursts: true,
         legacy_preset: "movie_edit",
@@ -109,13 +109,13 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "1.4s → 0.95s hypnotic cuts · bloom & blur hits",
         caption_style_label: "White + crimson serif title & borderless captions",
         swatch: ["#050507", "#1e1f26", "#e62e2d"],
-        pre_shot_sec: 1.6,
-        post_shot_sec: 0.95,
-        drop_ratio: 0.17,
-        target_sec: 66.0,
-        pre: &["dip", "dissolve", "bloom_flash"],
+        pre_shot_sec: 2.4,
+        post_shot_sec: 0.64,
+        drop_ratio: 0.54,
+        target_sec: 50.0,
+        pre: &["cut", "dip", "dissolve"],
         drop: "flash",
-        post: &["zoom_blur", "wave_ripple", "flash", "rebound_swing", "punch"],
+        post: &["zoom_blur", "flash", "punch", "bloom_flash", "zoom_in"],
         ramps: false,
         phrase_bursts: false,
         legacy_preset: "dark_psychology",
@@ -201,13 +201,13 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         pace_summary: "0.85s build → 0.45s high-energy beat punches",
         caption_style_label: "Rapid borderless yellow IMPACT pop words",
         swatch: ["#1f0c06", "#7a1d32", "#ffe600"],
-        pre_shot_sec: 1.1,
-        post_shot_sec: 0.55,
-        drop_ratio: 0.195,
-        target_sec: 64.0,
-        pre: &["whip_left", "zoom_blur", "punch"],
+        pre_shot_sec: 1.8,
+        post_shot_sec: 0.48,
+        drop_ratio: 0.54,
+        target_sec: 48.0,
+        pre: &["cut", "whip_left", "zoom_blur"],
         drop: "flash",
-        post: &["rebound_swing", "punch", "glitch", "whip_mirror_h", "wave_ripple", "split_slide"],
+        post: &["punch", "flash", "zoom_blur", "whip_left", "bloom_flash", "zoom_in"],
         ramps: false,
         phrase_bursts: true,
         legacy_preset: "movie_edit",
@@ -498,13 +498,25 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     };
 
     // ---- drop -------------------------------------------------------------------------
-    let wanted_drop = inp
-        .music
-        .as_ref()
-        .and_then(|m| m.drop_song_sec)
-        .map(|d| d - offset)
-        .filter(|d| *d > 1.2 && *d < total - 1.5)
-        .unwrap_or(style.drop_ratio * total);
+    // Viral Scene-to-Drop mode: when a single continuous dialogue scene (>= 8s) is provided,
+    // lock the drop to the exact end of that scene's punchline so the entire scene builds
+    // unbroken and the beat drop + hero velocity montage explode immediately on the last word!
+    let single_scene_drop = if inp.dialogue_hook
+        && inp.story_beats.len() == 1
+        && inp.story_beats[0].duration_sec >= 8.0
+    {
+        Some((inp.story_beats[0].duration_sec + 0.35).clamp(8.0, (total - 8.0).max(8.0)))
+    } else {
+        None
+    };
+    let wanted_drop = single_scene_drop.unwrap_or_else(|| {
+        inp.music
+            .as_ref()
+            .and_then(|m| m.drop_song_sec)
+            .map(|d| d - offset)
+            .filter(|d| *d > 1.2 && *d < total - 1.5)
+            .unwrap_or(style.drop_ratio * total)
+    });
     let kd = beats
         .iter()
         .enumerate()
@@ -613,13 +625,14 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     let mut story_windows: Vec<StoryWindowSpec> = Vec::new();
 
     if let Some(b0) = chosen_beats.first().copied() {
-        // Keep Act 1 (0..drop) spaced every ~3.2s..4.5s cleanly while audio runs unbroken 1.0x
+        // Keep Act 1 (0..drop) spaced every ~3.2s..4.0s cleanly as invisible "cut" segments
+        // so per-clip face tracking re-centers on each camera angle while audio runs unbroken 1.0x
         let pre_cuts: Vec<f64> = bounds
             .iter()
             .copied()
             .filter(|t| *t > 0.05 && *t < drop - 0.05)
             .collect();
-        let max_pre_splits = ((drop / 3.4).floor() as usize).clamp(1, 3);
+        let max_pre_splits = ((drop / 3.4).floor() as usize).clamp(1, 9);
         let mut keep_pre: Vec<f64> = Vec::new();
         if pre_cuts.len() > max_pre_splits {
             for k in 1..=max_pre_splits {
@@ -633,8 +646,8 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
             });
         }
         let b0_len = b0.duration_sec.min(drop).max(0.5);
-        // Tight 0.06s lead so speech begins right on frame 0 and full sentences finish cleanly before drop
-        let lead = if drop > b0_len + 0.5 { ((drop - b0_len) * 0.25).min(0.25) } else { 0.06 };
+        // Tight lead so speech begins immediately and the mic-drop final word lands right on `drop`
+        let lead = if drop > b0_len + 0.4 { ((drop - b0_len) * 0.45).min(0.45) } else { 0.08 };
         let src_in0 = (b0.start_sec - lead).clamp(0.0, (a0_dur - drop - 0.1).max(0.0));
         story_windows.push(StoryWindowSpec {
             tl_start: 0.0,
@@ -1137,7 +1150,7 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
         let (rpeak, rlen) = wav_peak_offset_sec(r).unwrap_or((1.4, 1.5));
         let align = if rpeak > 0.2 { rpeak } else { rlen };
         if drop > align * 0.6 {
-            add_sfx("riser", &inp.sfx.riser, drop - align, -10.0, "riser swelling into drop");
+            add_sfx("riser", &inp.sfx.riser, drop - align, -7.0, "riser swelling into drop");
         }
     }
     let drop_peak = inp
@@ -1147,10 +1160,10 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
         .and_then(|p| wav_peak_offset_sec(p))
         .map(|(pk, _)| pk)
         .unwrap_or(0.05);
-    add_sfx("bass_drop", &inp.sfx.bass_drop, drop - drop_peak.min(0.20), -4.5, "real trailer drop slam");
+    add_sfx("bass_drop", &inp.sfx.bass_drop, drop - drop_peak.min(0.20), -2.5, "real viral drop slam");
     if let Some(sb) = &inp.sfx.sub_boom_ref {
         let (spk, _) = wav_peak_offset_sec(sb).unwrap_or((0.35, 0.65));
-        add_sfx("sub_boom_ref", &inp.sfx.sub_boom_ref, drop - spk.min(0.4), -6.0, "harvested sub boom layer");
+        add_sfx("sub_boom_ref", &inp.sfx.sub_boom_ref, drop - spk.min(0.4), -4.5, "harvested sub boom layer");
     }
     if style.sting_on_drop {
         add_sfx("horror_sting", &inp.sfx.horror_sting, drop, -6.0, "scare sting");
@@ -1179,7 +1192,7 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     for c in &fx_cuts {
         let kind = c["transition"].as_str().unwrap_or("");
         let t = c["time_sec"].as_f64().unwrap_or(0.0);
-        if (t - drop).abs() <= 0.25 || t - last_sfx_t < 0.56 {
+        if kind == "cut" || (t - drop).abs() <= 0.25 || t - last_sfx_t < 0.56 {
             continue;
         }
         if kind == "glitch" {

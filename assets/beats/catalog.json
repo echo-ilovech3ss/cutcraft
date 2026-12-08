@@ -1,58 +1,98 @@
 {
-  "phonk_velocity": {
-    "file": "phonk_velocity.wav",
-    "title": "REVENGE (Super Slowed) - Viral Phonk",
-    "bpm": 123.0,
-    "drop_sec": 12.5,
-    "duration_sec": 117.0,
-    "beats_count": 226
-  },
-  "hype_phonk": {
-    "file": "hype_phonk.wav",
-    "title": "Epical Drums - Dark Bass Action",
-    "bpm": 143.6,
-    "drop_sec": 12.5,
-    "duration_sec": 105.0,
-    "beats_count": 217
-  },
-  "cinema_epic": {
-    "file": "cinema_epic.wav",
-    "title": "Breakthrough - Epic Tension Trailer",
-    "bpm": 184.6,
-    "drop_sec": 12.5,
-    "duration_sec": 98.0,
-    "beats_count": 254
-  },
-  "dark_psych": {
-    "file": "dark_psych.wav",
-    "title": "Silent Descent - Dark Atmospheric Suspense",
-    "bpm": 136.0,
-    "drop_sec": 12.5,
-    "duration_sec": 112.0,
-    "beats_count": 261
-  },
-  "lofi_aesthetic": {
-    "file": "lofi_aesthetic.wav",
-    "title": "Hazy After Hours - Dreamy Aesthetic Beat",
-    "bpm": 123.0,
-    "drop_sec": 12.5,
-    "duration_sec": 112.0,
-    "beats_count": 220
-  },
-  "horror_dread": {
-    "file": "horror_dread.wav",
-    "title": "Fright Night - Horror Tension",
-    "bpm": 92.3,
-    "drop_sec": 12.5,
-    "duration_sec": 100.0,
-    "beats_count": 145
-  },
-  "anime_overdrive": {
-    "file": "anime_overdrive.wav",
-    "title": "XCOOL - Aggressive Drift Phonk",
-    "bpm": 103.4,
-    "drop_sec": 6.5,
-    "duration_sec": 110.0,
-    "beats_count": 191
-  }
+  "tracks": [
+    {
+      "id": "cinema_epic",
+      "file": "cinema_epic.wav",
+      "title": "KINO - Spokoynaya Noch (Slowed Edit Instrumental)",
+      "styles": [
+        "cinematic",
+        "story",
+        "smooth"
+      ],
+      "mood": "emotional_anthem",
+      "bpm": 103.4,
+      "drop_sec": 47.41,
+      "duration_sec": 135.0,
+      "beats_count": 229
+    },
+    {
+      "id": "phonk_velocity",
+      "file": "phonk_velocity.wav",
+      "title": "MONTAGEM RITMADA (Slowed Phonk Edit)",
+      "styles": [
+        "velocity"
+      ],
+      "mood": "aggressive_phonk",
+      "bpm": 107.7,
+      "drop_sec": 41.75,
+      "duration_sec": 88.33,
+      "beats_count": 158
+    },
+    {
+      "id": "hype_phonk",
+      "file": "hype_phonk.wav",
+      "title": "Sem Demora (Slowed & Reverb Phonk)",
+      "styles": [
+        "hype",
+        "meme"
+      ],
+      "mood": "hype_bass",
+      "bpm": 136.0,
+      "drop_sec": 28.1,
+      "duration_sec": 131.01,
+      "beats_count": 292
+    },
+    {
+      "id": "dark_psych",
+      "file": "dark_psych.wav",
+      "title": "Memory Reboot (Slowed & Reverb Dark Synth)",
+      "styles": [
+        "dark_psych"
+      ],
+      "mood": "dark_suspense",
+      "bpm": 143.6,
+      "drop_sec": 40.05,
+      "duration_sec": 135.0,
+      "beats_count": 324
+    },
+    {
+      "id": "lofi_aesthetic",
+      "file": "lofi_aesthetic.wav",
+      "title": "Snowfall (Slowed & Reverb Atmospheric)",
+      "styles": [
+        "aesthetic"
+      ],
+      "mood": "dreamy_sad",
+      "bpm": 78.3,
+      "drop_sec": 27.1,
+      "duration_sec": 126.8,
+      "beats_count": 130
+    },
+    {
+      "id": "horror_dread",
+      "file": "horror_dread.wav",
+      "title": "Dark Tension Drone & Sub Slam",
+      "styles": [
+        "horror"
+      ],
+      "mood": "dread_tension",
+      "bpm": 117.5,
+      "drop_sec": 33.04,
+      "duration_sec": 95.92,
+      "beats_count": 177
+    },
+    {
+      "id": "anime_overdrive",
+      "file": "anime_overdrive.wav",
+      "title": "Pursuit - ISQ (Super Slowed Hard Phonk)",
+      "styles": [
+        "anime"
+      ],
+      "mood": "overdrive_phonk",
+      "bpm": 92.3,
+      "drop_sec": 30.51,
+      "duration_sec": 124.46,
+      "beats_count": 193
+    }
+  ]
 }
