@@ -800,7 +800,7 @@ pub fn extract_viral_scene_to_drop(
         .cloned()
         .collect();
     let scenes = build_dialogue_scenes(&safe_lines, asset_dur);
-    let hi_dur = max_scene_sec.clamp(12.0, 24.0);
+    let hi_dur = max_scene_sec.clamp(22.0, 48.0);
     let mut best: Option<DialogueBeat> = None;
 
     for sc in &scenes {
@@ -814,11 +814,11 @@ pub fn extract_viral_scene_to_drop(
             let mut combined = first.text.clone();
             let mut qa_turns = 0usize;
             let mut short_punch_lines = 0usize;
-            for j in i..(i + 10).min(n) {
+            for j in i..(i + 24).min(n) {
                 if j > i {
                     let prev = &sc.lines[j - 1];
                     let nxt = &sc.lines[j];
-                    if (nxt.start_sec - prev.end_sec) > 3.6 {
+                    if (nxt.start_sec - prev.end_sec) > 4.2 {
                         break;
                     }
                     if prev.text.contains('?') {
@@ -833,7 +833,7 @@ pub fn extract_viral_scene_to_drop(
                 }
                 let en = sc.lines[j].end_sec;
                 let dur = en - st;
-                if dur < 8.5 {
+                if dur < 22.0 {
                     continue;
                 }
                 if dur > hi_dur {
@@ -844,25 +844,39 @@ pub fn extract_viral_scene_to_drop(
                 }
                 let last_txt = &sc.lines[j].text;
                 let last_wc = last_txt.split_whitespace().count();
-                let end_ok = ends_complete_sentence(last_txt);
+                let trimmed_end = last_txt
+                    .trim()
+                    .trim_end_matches(|c: char| matches!(c, '"' | '\'' | ')' | ']'));
+                let trailing_cutoff = trimmed_end.ends_with("...")
+                    || trimmed_end.ends_with("..")
+                    || trimmed_end.ends_with("--")
+                    || trimmed_end.ends_with('-')
+                    || trimmed_end.ends_with(',');
+                let end_ok = !trailing_cutoff && ends_complete_sentence(last_txt);
                 let turn_count = (j - i + 1) as f64;
-                // Sweet spot: tight 11s-19s continuous exchange (Opus Section 3.5)
-                let len_bonus = if (11.0..=19.0).contains(&dur) {
-                    4.0
-                } else if (8.5..=22.0).contains(&dur) {
-                    2.2
+                // Viral scene-edit sweet spot: 28s-42s continuous scene -> 7-8s drop payoff (matches 80-90% scene Shorts!)
+                let len_bonus = if (28.0..=42.0).contains(&dur) {
+                    5.2
+                } else if (22.0..=46.0).contains(&dur) {
+                    3.0
                 } else {
-                    0.4
+                    0.8
                 };
-                // Reward crisp short punchline endings (<= 8 words) and back-and-forth Q&A turns
-                let punch_end_bonus = if end_ok && (2..=8).contains(&last_wc) { 2.6 } else if end_ok { 1.2 } else { -3.5 };
+                // Reward crisp complete punchline endings and strongly reject mid-sentence/hesitation cutoffs ("Oh, uh...")
+                let punch_end_bonus = if end_ok && (2..=8).contains(&last_wc) {
+                    3.2
+                } else if end_ok {
+                    1.6
+                } else {
+                    -9.0
+                };
                 let sc_val = score_dialogue_text(&combined, 4.0, true)
                     + len_bonus
                     + punch_end_bonus
-                    + (qa_turns.min(3) as f64 * 1.9)
-                    + (short_punch_lines.min(6) as f64 * 0.65)
-                    + (turn_count.min(7.0) * 0.50)
-                    + if last_txt.contains('?') || last_txt.contains('!') { 1.3 } else { 0.0 }
+                    + (qa_turns.min(5) as f64 * 1.8)
+                    + (short_punch_lines.min(12) as f64 * 0.55)
+                    + (turn_count.min(14.0) * 0.45)
+                    + if last_txt.contains('?') || last_txt.contains('!') { 1.6 } else { 0.0 }
                     - mundane_penalty(&combined);
                 let replace = best.as_ref().map(|b| sc_val > b.score).unwrap_or(true);
                 if replace {

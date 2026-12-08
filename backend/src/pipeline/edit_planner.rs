@@ -519,15 +519,14 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     };
 
     // ---- drop -------------------------------------------------------------------------
-    // Viral Scene-to-Drop mode: when a single continuous dialogue scene (>= 8s) is provided,
-    // lock the drop to the exact end of that scene's punchline so the entire scene builds
-    // unbroken and the beat drop + hero velocity montage explode immediately on the last word!
+    // Viral Scene-to-Drop mode: play the ENTIRE continuous scene (24s-46s, ~80-86% of edit),
+    // then drop into ONLY a tight 6.5-9.0s hero payoff montage (never 30s of endless flashing cuts!).
     let single_scene_drop = if inp.dialogue_hook
         && inp.story_beats.len() == 1
         && inp.story_beats[0].duration_sec >= 8.0
     {
         // Give +0.60s tail room so the final spoken syllable NEVER clips before the drop beat
-        Some((inp.story_beats[0].duration_sec + 0.60).clamp(8.5, (total - 8.0).max(8.5)))
+        Some((inp.story_beats[0].duration_sec + 0.60).clamp(8.5, (total - 6.0).max(8.5)))
     } else {
         None
     };

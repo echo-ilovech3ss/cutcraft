@@ -1375,7 +1375,7 @@ def build_ffmpeg_audio_args(
         # Broadcast-grade -11 LUFS / <= -1.0 dBTP mastering (0.82 sample ceiling keeps AAC true-peak <= -1.0 dBTP)
         filter_parts.append(
             f"{joined}amix=inputs={len(final_mix_inputs)}:duration=longest:dropout_transition=0:normalize=0,"
-            f"loudnorm=I=-11:TP=-1.5:LRA=8,alimiter=limit=0.82:attack=2:release=40:level=disabled,"
+            f"loudnorm=I=-11:TP=-1.5:LRA=8,alimiter=limit=0.78:attack=2:release=40:level=disabled,"
             f"apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )

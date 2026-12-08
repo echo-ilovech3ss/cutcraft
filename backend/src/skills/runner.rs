@@ -1778,7 +1778,7 @@ async fn run_universal_edit(
                     let max_en = if dur0 > 10.0 { dur0 - 1.2 } else { dur0 };
                     let en = if dur0 > 0.5 { sb.end_sec.min(max_en) } else { sb.end_sec };
                     let d = en - st;
-                    if d < 1.8 || d > 26.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
+                    if d < 1.8 || d > 48.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
                         return None;
                     }
                     let txt = sub_lines
@@ -1803,11 +1803,13 @@ async fn run_universal_edit(
         })
         .unwrap_or_default();
     if story_beats.is_empty() {
-        // Default to Original Viral Scene-to-Drop: 1 tight 11-19s scene NEVER matching reference quotes
+        // Default to Viral Scene-Edit ratio: ONE full 26s-44s continuous scene (80-86% of edit)
+        // followed by a tight 7.5s hero drop payoff (NOT 30 seconds of endless flashing clips!)
+        let max_sc = (target - 7.5).clamp(26.0, 46.0);
         if let Some(viral_scene) = subtitles::extract_viral_scene_to_drop(
             &sub_lines,
             dur0,
-            (target * 0.46).clamp(13.0, 20.0),
+            max_sc,
             &excluded_ref_quotes,
         ) {
             story_beats.push(viral_scene);
@@ -1815,6 +1817,12 @@ async fn run_universal_edit(
             story_beats = subtitles::extract_story_beats(&sub_lines, dur0, 6);
         }
     }
+    // Cap post-drop montage to a tight 7.5s-8.5s payoff burst in single-scene dialogue mode
+    let target = if dialogue_hook && story_beats.len() == 1 && story_beats[0].duration_sec >= 14.0 {
+        (story_beats[0].duration_sec + 8.0).clamp(24.0, 58.0)
+    } else {
+        target
+    };
     // Run ML Hero-Shot Quality Gate (`hero_gate.py`: YuNet + YOLOX + SFace + dHash) so zero
     // coolers, fridges, doors, TV news screens, or walls survive into the montage pool!
     let mut gated_sheet = sheet.clone();
@@ -1862,7 +1870,7 @@ async fn run_universal_edit(
         && story_beats.len() == 1
         && story_beats[0].duration_sec >= 8.0
     {
-        ((story_beats[0].duration_sec + 0.35).clamp(8.0, (target - 8.0).max(8.0)) / target).clamp(0.22, 0.78)
+        ((story_beats[0].duration_sec + 0.60).clamp(8.5, (target - 6.0).max(8.5)) / target).clamp(0.22, 0.88)
     } else {
         style.drop_ratio
     };

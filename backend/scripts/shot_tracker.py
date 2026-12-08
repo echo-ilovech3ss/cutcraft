@@ -346,7 +346,7 @@ def track_clip_window(
             mtime = int(os.path.getmtime(path))
         except Exception:
             mtime = 0
-        key_str = f"{os.path.abspath(path)}|{mtime}|{ax},{ay},{aw},{ah}|{src_lo:.3f}|{src_hi:.3f}|{canvas_ar:.4f}|v1"
+        key_str = f"{os.path.abspath(path)}|{mtime}|{ax},{ay},{aw},{ah}|{src_lo:.3f}|{src_hi:.3f}|{canvas_ar:.4f}|v2"
         cache_path = os.path.join(cache_dir, hashlib.md5(key_str.encode()).hexdigest() + ".json")
         if os.path.isfile(cache_path):
             try:
@@ -400,7 +400,7 @@ def track_clip_window(
         step_f = 1 if shot_n <= 24 else 2
         for k in range(0, shot_n, step_f):
             fi = i0 + k
-            faces = detect_faces(frames[fi], score_thresh=0.50)
+            faces = detect_faces(frames[fi], score_thresh=0.45)
             if len(faces) == 0:
                 continue
             face_hits += 1
@@ -453,7 +453,14 @@ def track_clip_window(
                 if not persons:
                     continue
                 person_hits += 1
-                # If two fighters fit inside 0.88 * crop_w, frame the pair centroid
+                # Rank persons by upper-half focus sharpness * sqrt(area) so sharp speakers
+                # beat huge out-of-focus foreground over-the-shoulder backs-of-heads.
+                def _person_focus_score(p):
+                    px, py, pw, ph, psc = p
+                    sh = box_sharpness(frames[fi], (px, py, pw, max(16.0, ph * 0.55)))
+                    return (sh + 12.0) * math.sqrt(max(1.0, pw * ph)) * psc
+                persons.sort(key=_person_focus_score, reverse=True)
+                # If two fighters/speakers fit inside 0.88 * crop_w, frame the pair centroid
                 if len(persons) >= 2:
                     p0, p1 = persons[0], persons[1]
                     mnx = min(p0[0], p1[0])
