@@ -30,6 +30,7 @@ pub fn archetype_for_style(style_id: &str) -> Option<&'static str> {
         "edit_badass" => Some("badass"),
         "edit_emotional" => Some("emotional"),
         "edit_flow" => Some("flow"),
+        "edit_showcase" => Some("showcase"),
         _ => None,
     }
 }
@@ -220,6 +221,189 @@ struct Seg {
     section: String,
 }
 
+// ---------------------------------------------------------------------------------------
+// Hook brightness gate
+// ---------------------------------------------------------------------------------------
+
+/// Picks the hook line: the highest-priority candidate (list order) whose footage is bright enough
+/// (`luma` = median luma of the active picture, 0..1, measured on the source) to open the edit.
+/// The first 1-2 s decide whether a viewer stays, so a near-black line loses to a slightly less
+/// "iconic" line that can actually be seen. If no line reaches `min_luma`, the brightest one wins
+/// (the exposure stage then lifts it); lines with no measurement keep their order after measured ones.
+pub fn pick_bright_hook(cands: &[(IconicLine, Option<f64>)], min_luma: f64) -> Option<IconicLine> {
+    if let Some((l, _)) = cands.iter().find(|(_, y)| y.map(|y| y >= min_luma).unwrap_or(false)) {
+        return Some(l.clone());
+    }
+    cands
+        .iter()
+        .filter(|(_, y)| y.is_some())
+        .max_by(|a, b| a.1.unwrap_or(0.0).total_cmp(&b.1.unwrap_or(0.0)))
+        .or_else(|| cands.first())
+        .map(|(l, _)| l.clone())
+}
+
+// ---------------------------------------------------------------------------------------
+// No-repeat shot ledger
+// ---------------------------------------------------------------------------------------
+
+/// dHash Hamming distance at or below which two frames count as the same shot.
+pub const SAME_SHOT_HAMMING: u32 = 12;
+/// Gap (s) kept between two source ranges taken from the same asset.
+const RANGE_GAP: f64 = 0.25;
+/// Two picks this close in the source are the same scene: allowed only if their frames differ a lot.
+const SCENE_GAP: f64 = 6.0;
+/// dHash distance that proves a frame is a genuinely different picture (not the same shot drifting).
+const CLEARLY_DIFFERENT_HAMMING: u32 = 20;
+
+fn parse_hash(s: &str) -> Option<u64> {
+    if s.is_empty() { None } else { u64::from_str_radix(s.trim(), 16).ok() }
+}
+
+/// How a hero shot is used. Every use takes a source range that overlaps no other use; a second
+/// use of the same candidate is only allowed as a visibly different variant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShotUse {
+    pub cand: usize,
+    /// Centre of the reserved source range (s).
+    pub center: f64,
+    /// Punch-in crop factor (1.0 = normal framing).
+    pub zoom: f64,
+    /// 0 = primary, 1 = later sub-range of a moving shot (its own dHash differs), 2 = punch-in crop of an unused sub-range.
+    pub variant: u8,
+    /// Length of the reserved source range (s); the clip never reads outside it.
+    pub span: f64,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct ShotLedger {
+    ranges: Vec<(usize, f64, f64)>,
+    hashes: Vec<u64>,
+    uses: HashMap<usize, usize>,
+    /// Second uses (sub-range / crop variants) allowed in this edit. Viewers read even a cropped
+    /// sub-range of a shot they just saw as a repeat, so this stays small (see `variant_budget`).
+    pub max_variants: usize,
+    variants: usize,
+}
+
+/// Variants a pool of `primaries` distinct shots may add: one per six, at least one.
+pub fn variant_budget(primaries: usize) -> usize {
+    (primaries / 6).max(1)
+}
+
+impl ShotLedger {
+    pub fn reserve_range(&mut self, asset: usize, a: f64, b: f64) {
+        self.ranges.push((asset, a, b));
+    }
+    fn free(&self, asset: usize, a: f64, b: f64) -> bool {
+        !self.ranges.iter().any(|(x, ra, rb)| *x == asset && a < rb + RANGE_GAP && b > ra - RANGE_GAP)
+    }
+    fn hash_new(&self, h: Option<u64>) -> bool {
+        self.hash_far(h, SAME_SHOT_HAMMING)
+    }
+    fn hash_far(&self, h: Option<u64>, min: u32) -> bool {
+        h.map(|h| !self.hashes.iter().any(|k| (k ^ h).count_ones() <= min)).unwrap_or(true)
+    }
+    fn near_scene(&self, asset: usize, a: f64, b: f64) -> bool {
+        self.near(asset, a, b, SCENE_GAP)
+    }
+    fn near(&self, asset: usize, a: f64, b: f64, gap: f64) -> bool {
+        self.ranges.iter().any(|(x, ra, rb)| *x == asset && a < rb + gap && b > ra - gap)
+    }
+    pub fn uses(&self, ci: usize) -> usize {
+        self.uses.get(&ci).copied().unwrap_or(0)
+    }
+    /// Where (if anywhere) candidate `ci` can still be placed for a shot needing `span` source seconds.
+    pub fn try_place(&self, cands: &[HeroCandidate], ci: usize, span: f64) -> Option<ShotUse> {
+        let c = &cands[ci];
+        let n = self.uses(ci);
+        if n >= 2 || (n == 1 && self.variants >= self.max_variants) {
+            return None;
+        }
+        let avail = (c.end_sec - c.start_sec).max(0.3);
+        let span = span.clamp(0.1, avail);
+        let half = span * 0.5;
+        let croppable = (c.gate == "PASS_FACE" && c.face_h > 0.0 && c.face_h < 0.28) || c.gate == "PASS_PERSON";
+        for f in [0.5, 0.3, 0.7, 0.12, 0.88, 0.0, 1.0] {
+            let center = c.start_sec + half + (avail - span) * f;
+            if !self.free(c.asset_index, center - half, center + half) {
+                continue;
+            }
+            if n == 0 {
+                // a different candidate that shows the same frame is the same shot; one from the
+                // same scene (within SCENE_GAP) must show a clearly different picture
+                let h = parse_hash(&c.dhash);
+                let ok = if self.near_scene(c.asset_index, center - half, center + half) {
+                    h.is_some() && self.hash_far(h, CLEARLY_DIFFERENT_HAMMING)
+                } else {
+                    self.hash_new(h)
+                };
+                return ok.then_some(ShotUse { cand: ci, center, zoom: 1.0, variant: 0, span });
+            }
+            let qh = c
+                .dhash_q
+                .iter()
+                .min_by(|a, b| (a.0 - center).abs().total_cmp(&(b.0 - center).abs()))
+                .and_then(|(_, h)| parse_hash(h));
+            if qh.is_some() && self.hash_far(qh, CLEARLY_DIFFERENT_HAMMING) {
+                return Some(ShotUse { cand: ci, center, zoom: 1.0, variant: 1, span });
+            }
+            // a crop must also come from a part of the shot that is at least a scene-gap away
+            if croppable && !self.near(c.asset_index, center - half, center + half, 1.5) {
+                return Some(ShotUse { cand: ci, center, zoom: 1.45, variant: 2, span });
+            }
+        }
+        None
+    }
+    pub fn commit(&mut self, cands: &[HeroCandidate], u: ShotUse) {
+        let c = &cands[u.cand];
+        let span = u.span;
+        self.ranges.push((c.asset_index, u.center - span * 0.5, u.center + span * 0.5));
+        let h = match u.variant {
+            0 => parse_hash(&c.dhash),
+            1 => c
+                .dhash_q
+                .iter()
+                .min_by(|a, b| (a.0 - u.center).abs().total_cmp(&(b.0 - u.center).abs()))
+                .and_then(|(_, h)| parse_hash(h)),
+            _ => None,
+        };
+        if let Some(h) = h {
+            self.hashes.push(h);
+        }
+        *self.uses.entry(u.cand).or_insert(0) += 1;
+        if u.variant > 0 {
+            self.variants += 1;
+        }
+    }
+    /// How many distinct shots (primaries first, then variants) the pool can supply.
+    pub fn capacity(&self, cands: &[HeroCandidate], usable: &dyn Fn(usize) -> bool, span: f64) -> usize {
+        let mut l = self.clone();
+        let mut n = 0;
+        l.max_variants = 0;
+        for ci in 0..cands.len() {
+            if usable(ci) {
+                if let Some(u) = l.try_place(cands, ci, span) {
+                    l.commit(cands, u);
+                    n += 1;
+                }
+            }
+        }
+        l.max_variants = self.max_variants.min(variant_budget(n));
+        for _pass in 0..1 {
+            for ci in 0..cands.len() {
+                if !usable(ci) {
+                    continue;
+                }
+                if let Some(u) = l.try_place(cands, ci, span) {
+                    l.commit(cands, u);
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+}
+
 pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
     let dna = inp.dna;
     let arch = dna["archetypes"].get(inp.archetype).unwrap_or(&dna["archetypes"]["velocity"]);
@@ -300,19 +484,45 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
         main_bpc *= 2;
     }
     let main_bpc_base = main_bpc;
-    let n_pool = inp.cands.iter().filter(|c| c.slop_prob < 0.6).count().max(1);
     let outro_beats = outro_s["beats"].as_u64().unwrap_or(4) as usize;
     let outro_bpc = bpc(&outro_s, 4).max(1);
-    // Small pools (short sources, dark footage) make a shorter edit rather than a sluggish one.
-    let n_reject = inp.perception.shot_tags.iter().filter(|t| t.reject).count();
-    let pool_main = (n_pool.saturating_sub(n_reject) as f64 - 3.0).max(3.0);
-    let max_main_beats = (pool_main * 1.3 * main_bpc_base as f64).max(8.0);
-    let target = target.min(d_tl + (drop_bpc as f64 + max_main_beats + outro_beats as f64) * bl).max(dur_rng.0 * 0.6);
-    let est_main_beats = ((target - d_tl) / bl).max(8.0);
-    // never slow below 2x the style's natural rate: reuse sub-windows instead of sluggish holds
-    while est_main_beats / (main_bpc as f64) > pool_main * 1.8 && main_bpc < (main_bpc_base * 2).min(4) {
-        main_bpc *= 2;
+    // ---- no-repeat capacity: how many *distinct* shots can this pool supply? ------------------
+    // (gated candidates, minus model rejects and the hook's own source range; then sub-range /
+    // crop variants). The edit is sized to that, so nothing ever plays twice; small pools give a
+    // shorter edit rather than repeats.
+    let rejected: std::collections::HashSet<usize> = inp.perception.shot_tags.iter().filter(|t| t.reject).map(|t| t.index).collect();
+    let hook_window = hook_line.as_ref().map(|h| (h.start_sec - 1.0, h.end_sec + 1.0));
+    let usable = |i: usize| -> bool {
+        let c = &inp.cands[i];
+        c.slop_prob < 0.6
+            && !rejected.contains(&i)
+            && !hook_window.map(|(a, b)| c.asset_index == 0 && c.start_sec < b && c.end_sec > a).unwrap_or(false)
+    };
+    let mut ledger = ShotLedger::default();
+    if let Some(h) = &hook_line {
+        ledger.reserve_range(0, h.start_sec - 0.5, h.start_sec + hook_dur + 0.5);
     }
+    let main_ramp_mean = knots_mean(&knots_from(&dna["ramp_curves"][main_s["ramp"].as_str().unwrap_or("realtime")]));
+    let cap_span = (main_bpc as f64 * bl * main_ramp_mean).max(0.3);
+    ledger.max_variants = usize::MAX;
+    let capacity = ledger.capacity(inp.cands, &usable, cap_span);
+    {
+        let mut probe = ledger.clone();
+        probe.max_variants = 0;
+        let primaries = probe.capacity(inp.cands, &usable, cap_span);
+        ledger.max_variants = variant_budget(primaries);
+    }
+    let build_slots = build_beats / bpc(&build_s, 2).max(1);
+    let outro_slots = (outro_beats + outro_bpc - 1) / outro_bpc;
+    let pool_main = capacity.saturating_sub(build_slots + 1 + outro_slots).max(2) as f64;
+    // a 1-beat style may slow to 2-beat cuts (still inside the measured 0.4-0.9 s shot range)
+    // before the edit gets shorter
+    let want_main_beats = ((target - d_tl) / bl - drop_bpc as f64 - outro_beats as f64).max(8.0);
+    if main_bpc_base == 1 && want_main_beats > pool_main {
+        main_bpc = 2;
+    }
+    let max_main_beats = (pool_main * main_bpc as f64).max(8.0);
+    let target = target.min(d_tl + (drop_bpc as f64 + max_main_beats + outro_beats as f64) * bl).max(dur_rng.0 * 0.6);
     let min_end = kd + drop_bpc + 8 + outro_beats;
     let mut end_idx = tb
         .iter()
@@ -368,7 +578,7 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
     }
     segs_raw.sort_by(|a, b| a.0.total_cmp(&b.0));
     segs_raw.dedup_by(|a, b| (a.0 - b.0).abs() < 0.16);
-    let segs: Vec<Seg> = segs_raw
+    let mut segs: Vec<Seg> = segs_raw
         .iter()
         .enumerate()
         .map(|(i, (t, s))| Seg { start: *t, end: segs_raw.get(i + 1).map(|x| x.0).unwrap_or(total), section: s.clone() })
@@ -418,14 +628,6 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
         .collect();
     // miner luma is 0..255 on most paths; normalise to 0..1
     let luma = |i: usize| -> f64 { let l = cands[i].avg_luma; if l > 1.5 { l / 255.0 } else { l } };
-    let hook_window = hook_line.as_ref().map(|h| (h.start_sec - 1.0, h.end_sec + 1.0));
-    let rejected: std::collections::HashSet<usize> = inp.perception.shot_tags.iter().filter(|t| t.reject).map(|t| t.index).collect();
-    let usable = |i: usize| -> bool {
-        let c = &cands[i];
-        c.slop_prob < 0.6
-            && !rejected.contains(&i)
-            && !hook_window.map(|(a, b)| c.asset_index == 0 && c.start_sec < b && c.end_sec > a).unwrap_or(false)
-    };
     let score = |i: usize, role: Role| -> f64 {
         let f = &feats[i];
         let fo = if f.focus { 1.0 } else { 0.0 };
@@ -433,7 +635,7 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
         match role {
             Role::Establish => f.face + fo * 0.8 - f.intensity * 0.6 + if matches!(k, "establishing" | "reaction") { 0.4 } else { 0.0 },
             Role::Climax => {
-                f.intensity * 2.0 + fo * 0.8 + f.face * 0.8 + luma(i).min(0.3) - if luma(i) < 0.08 { 0.6 } else { 0.0 } + if matches!(k, "fight" | "transformation" | "reveal") { 0.6 } else { 0.0 }
+                f.intensity * 2.0 + fo * 0.8 + f.face * 1.6 + luma(i).min(0.3) - if luma(i) < 0.08 { 0.6 } else { 0.0 } + if matches!(k, "fight" | "transformation" | "reveal") { 0.6 } else { 0.0 }
             }
             Role::Action => f.intensity + f.motion * 0.5 + fo * 0.5 + if matches!(k, "fight" | "chase" | "transformation") { 0.4 } else { 0.0 },
             Role::Emotional => f.face + fo + if matches!(k, "emotional_peak" | "iconic_line" | "reaction") { 0.8 } else { 0.0 } - f.motion * 0.3,
@@ -442,12 +644,22 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
         }
     };
 
-    // ---- assign shots per section --------------------------------------------------------
-    // Round-robin picker: every usable shot is used once before any is reused, a shot never
-    // repeats back-to-back, and reuses take a different sub-window of the source shot.
-    let mut use_count: Vec<usize> = vec![0; cands.len()];
+    // ---- assign shots per section (no repeats) ---------------------------------------------
+    // Every pick reserves a source range that overlaps no other pick, and a frame whose dHash
+    // matches an earlier pick counts as the same shot. Primaries (one per candidate) are used
+    // before any variant; a variant is a later sub-range of a moving shot (new dHash) or a
+    // punch-in crop of an unused sub-range. When nothing is left the cut is merged into the
+    // previous shot instead of repeating one.
+    let curves_all = &dna["ramp_curves"];
+    let sec_span = |name: &str, sv: &Value| -> f64 {
+        let longest = segs.iter().filter(|s| s.section == name).map(|s| s.end - s.start).fold(0.0, f64::max);
+        let m = knots_mean(&knots_from(&curves_all[sv["ramp"].as_str().unwrap_or("realtime")]));
+        (longest * m.max(1.0)).max(0.2)
+    };
+    let (span_build, span_drop, span_main, span_outro) =
+        (sec_span("build", &build_s), sec_span("drop", &drop_s), sec_span("main", &main_s), sec_span("outro", &outro_s));
     let mut last_pick: Option<usize> = None;
-    let mut pick = |role: Role, prefer: Option<usize>, use_count: &mut Vec<usize>| -> Option<usize> {
+    let mut pick = |role: Role, prefer: Option<usize>, span: f64, ledger: &mut ShotLedger| -> Option<ShotUse> {
         // the model's pick must actually show something (a face, or a lit frame), else fall back to the score
         let readable = |p: usize| feats[p].face > 0.2 || luma(p) > 0.18;
         // a candidate within 3 s of the previous pick is effectively the same shot
@@ -456,50 +668,60 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
                 .map(|l| l == i || (cands[l].asset_index == cands[i].asset_index && (feats[l].mid - feats[i].mid).abs() < 3.0))
                 .unwrap_or(false)
         };
-        let choice = prefer
-            .filter(|p| *p < cands.len() && usable(*p) && use_count[*p] == 0 && readable(*p))
-            .or_else(|| {
-                let min_use = (0..cands.len()).filter(|i| usable(*i) && !near_last(*i)).map(|i| use_count[i]).min()?;
-                (0..cands.len())
-                    .filter(|i| usable(*i) && !near_last(*i) && use_count[*i] == min_use)
-                    .max_by(|a, b| score(*a, role).total_cmp(&score(*b, role)))
-            });
-        if let Some(c) = choice {
-            use_count[c] += 1;
-            last_pick = Some(c);
+        // the drop is the money shot: the model's pick must show a face, not fog or a back
+        let ok_pick = |p: usize| if role == Role::Climax { feats[p].face > 0.25 } else { readable(p) };
+        let preferred = prefer
+            .filter(|p| *p < cands.len() && usable(*p) && ledger.uses(*p) == 0 && ok_pick(*p))
+            .and_then(|p| ledger.try_place(cands, p, span));
+        let choice = preferred.or_else(|| {
+            // primaries first, then variants; never back-to-back
+            for want_variant in [false, true] {
+                let best = (0..cands.len())
+                    .filter(|i| usable(*i) && !near_last(*i) && (ledger.uses(*i) > 0) == want_variant)
+                    .filter_map(|i| ledger.try_place(cands, i, span).map(|u| (i, u)))
+                    .max_by(|a, b| score(a.0, role).total_cmp(&score(b.0, role)));
+                if let Some((_, u)) = best {
+                    return Some(u);
+                }
+            }
+            None
+        });
+        if let Some(u) = choice {
+            ledger.commit(cands, u);
+            last_pick = Some(u.cand);
         }
         choice
     };
     let count = |name: &str| segs.iter().filter(|s| s.section == name).count();
     // climax first (the most important shot), then the outro close, then the rest.
-    let climax = pick(Role::Climax, inp.perception.climax_index, &mut use_count);
-    let close = pick(Role::Close, inp.perception.outro_index, &mut use_count);
-    let mut build_pool: Vec<usize> = Vec::new();
+    let climax = pick(Role::Climax, inp.perception.climax_index, span_drop, &mut ledger);
+    let close = pick(Role::Close, inp.perception.outro_index, span_outro, &mut ledger);
+    let mut build_pool: Vec<ShotUse> = Vec::new();
     let build_role = role_for(build_s["source"].as_str().unwrap_or("establish"));
     for _ in 0..count("build") {
-        if let Some(c) = pick(build_role, None, &mut use_count) {
+        if let Some(c) = pick(build_role, None, span_build, &mut ledger) {
             build_pool.push(c);
         }
     }
     // build shots play in story (source) order
-    build_pool.sort_by(|a, b| feats[*a].mid.total_cmp(&feats[*b].mid));
+    build_pool.sort_by(|a, b| feats[a.cand].mid.total_cmp(&feats[b.cand].mid));
     // main: escalate (low -> high intensity) with a focus-character face beat every 4th shot
     let main_role = role_for(main_s["source"].as_str().unwrap_or("action"));
     let is_face_slot = |j: usize| main_role == Role::Action && j % 4 == 3;
-    let mut main_pool: Vec<usize> = Vec::new();
+    let mut main_pool: Vec<ShotUse> = Vec::new();
     for j in 0..count("main") {
         let role = if is_face_slot(j) { Role::Close } else { main_role };
-        if let Some(c) = pick(role, None, &mut use_count) {
+        if let Some(c) = pick(role, None, span_main, &mut ledger) {
             main_pool.push(c);
         }
     }
     {
-        let mut action: Vec<usize> = main_pool.iter().enumerate().filter(|(j, _)| !is_face_slot(*j)).map(|(_, c)| *c).collect();
-        action.sort_by(|a, b| feats[*a].intensity.total_cmp(&feats[*b].intensity));
+        let mut action: Vec<ShotUse> = main_pool.iter().enumerate().filter(|(j, _)| !is_face_slot(*j)).map(|(_, c)| *c).collect();
+        action.sort_by(|a, b| feats[a.cand].intensity.total_cmp(&feats[b.cand].intensity));
         // keep neighbours distinct after sorting
         for j in 1..action.len() {
-            if action[j] == action[j - 1] {
-                if let Some(k) = (j + 1..action.len()).find(|k| action[*k] != action[j]) {
+            if action[j].cand == action[j - 1].cand {
+                if let Some(k) = (j + 1..action.len()).find(|k| action[*k].cand != action[j].cand) {
                     action.swap(j, k);
                 }
             }
@@ -513,13 +735,13 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
             }
         }
     }
-    let mut outro_pool: Vec<usize> = close.into_iter().collect();
+    let mut outro_pool: Vec<ShotUse> = close.into_iter().collect();
     for _ in 1..count("outro") {
-        if let Some(c) = pick(Role::Close, None, &mut use_count) {
+        if let Some(c) = pick(Role::Close, None, span_outro, &mut ledger) {
             outro_pool.push(c);
         }
     }
-    let mut picks: HashMap<usize, usize> = HashMap::new(); // seg index -> cand
+    let mut picks: HashMap<usize, ShotUse> = HashMap::new(); // seg index -> shot use
     let (mut bi, mut mi, mut oi) = (0usize, 0usize, 0usize);
     for (si, s) in segs.iter().enumerate() {
         let c = match s.section.as_str() {
@@ -542,10 +764,30 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
             picks.insert(si, c);
         }
     }
-    let mut sub_use: HashMap<usize, usize> = HashMap::new();
+    // pool ran dry: merge the unfilled cut into the previous shot (a longer shot, never a repeat)
+    {
+        let mut merged: Vec<Seg> = Vec::new();
+        let mut new_picks: HashMap<usize, ShotUse> = HashMap::new();
+        for (si, s) in segs.into_iter().enumerate() {
+            let filled = s.section == "hook" && hook_line.is_some() || picks.contains_key(&si);
+            if !filled && !merged.is_empty() {
+                merged.last_mut().unwrap().end = s.end;
+                continue;
+            }
+            if let Some(u) = picks.get(&si) {
+                new_picks.insert(merged.len(), *u);
+            }
+            merged.push(s);
+        }
+        segs = merged;
+        picks = new_picks;
+    }
 
     // ---- assets ----------------------------------------------------------------------------
-    let (canvas_w, canvas_h) = canvas_dims_for_probes(inp.probes);
+    let (canvas_w, canvas_h) = match (arch["canvas"][0].as_u64(), arch["canvas"][1].as_u64()) {
+        (Some(w), Some(h)) if w >= 360 && h >= 360 => (w as u32, h as u32),
+        _ => canvas_dims_for_probes(inp.probes),
+    };
     let mut assets: Vec<MediaAsset> = inp
         .probes
         .iter()
@@ -589,6 +831,8 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
         }
         let mut knots = knots_from(&curves[ramp_name.as_str()]);
         let (asset_idx, src_in, label);
+        let mut zoom = 1.0f64;
+        let mut shot_key = Value::Null;
         if s.section == "hook" && hook_line.is_some() {
             let h = hook_line.as_ref().unwrap();
             knots = vec![(0.0, 1.0), (1.0, 1.0)];
@@ -596,27 +840,34 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
             src_in = (h.start_sec - 0.12).max(0.0);
             label = "hook · dialogue".to_string();
         } else {
-            let ci = picks.get(&si).copied().or(close).or(climax);
-            match ci {
-                Some(ci) => {
+            match picks.get(&si).copied() {
+                Some(u) => {
+                    let ci = u.cand;
                     let c = &cands[ci];
-                    let avail = (c.end_sec - c.start_sec).max(0.3);
-                    let mut mean = knots_mean(&knots);
+                    // the clip reads only inside its reserved (non-overlapping) source range
+                    let avail = u.span.max(0.1);
+                    let mean = knots_mean(&knots);
                     if d * mean > avail {
-                        let k = (avail / (d * mean)).max(0.25);
+                        let k = (avail / (d * mean)).max(0.2);
                         for kn in &mut knots {
                             kn.1 *= k;
                         }
-                        mean = knots_mean(&knots);
                     }
-                    let span = d * mean;
+                    let span = d * knots_mean(&knots);
                     let a_dur = inp.probes.get(c.asset_index).map(|p| p.duration_sec).unwrap_or(c.end_sec);
                     asset_idx = c.asset_index;
-                    let k_use = *sub_use.entry(ci).and_modify(|x| *x += 1).or_insert(0);
-                    let frac = [0.5, 0.05, 0.95, 0.3, 0.7][k_use % 5];
-                    src_in = (c.start_sec + (avail - span).max(0.0) * frac).clamp(0.0, (a_dur - span - 0.05).max(0.0));
+                    src_in = (u.center - span * 0.5).clamp(0.0, (a_dur - span - 0.05).max(0.0));
+                    zoom = u.zoom;
                     let f = &feats[ci];
-                    label = format!("{} · {} · i{:.2}{}", s.section, f.kind, f.intensity, if f.focus { " · focus" } else { "" });
+                    label = format!(
+                        "{} · {} · i{:.2}{}{}",
+                        s.section,
+                        f.kind,
+                        f.intensity,
+                        if f.focus { " · focus" } else { "" },
+                        match u.variant { 1 => " · sub", 2 => " · crop", _ => "" }
+                    );
+                    shot_key = json!({ "cand": ci, "variant": u.variant, "dhash": c.dhash });
                 }
                 None => {
                     asset_idx = 0;
@@ -639,6 +890,8 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
                 "ramp_knots": knots.iter().map(|(u, v)| json!([r3(*u), r3(*v)])).collect::<Vec<_>>(),
                 "drift": if s.section == "outro" || s.section == "hook" { "push_in" } else { "none" },
                 "section": s.section,
+                "crop_zoom": r3(zoom),
+                "shot": shot_key,
             }),
         );
         clips.push(ClipItem {
@@ -924,6 +1177,8 @@ pub fn build_channel_edit(inp: GrammarInputs) -> TimelineIR {
         "events": events,
         "sections": sections_json,
         "grade": base_grade,
+        "exposure": arch.get("exposure").cloned().unwrap_or_else(|| dna["exposure_default"].clone()),
+        "captions": arch.get("captions").cloned().unwrap_or_else(|| dna["captions_default"].clone()),
         "focus_character": inp.focus_character,
         "edit_thesis": inp.perception.edit_thesis,
     });
@@ -989,6 +1244,8 @@ mod tests {
             char_ids: vec![1],
             slop_prob: 0.0,
             gate: "PASS_FACE".into(),
+            dhash: format!("{:016x}", (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+            dhash_q: vec![],
         }
     }
 
@@ -1047,6 +1304,181 @@ mod tests {
             assert!(c.source_out_sec - c.source_in_sec <= 4.01, "{:?}", c);
         }
         assert!((tl.duration_sec - 24.0).abs() < 4.0);
+    }
+
+    fn edit_with(cands: &[HeroCandidate], target: f64) -> TimelineIR {
+        let probes = vec![probe(1200.0, true)];
+        let music = VideoProbe { width: 0, height: 0, duration_sec: 120.0, ..probe(120.0, true) };
+        let beats: Vec<f64> = (0..240).map(|i| 0.3 + i as f64 * 0.45).collect();
+        let an = AudioAnalysis {
+            bpm: 133.3,
+            beats_sec: beats.clone(),
+            strong_onsets_sec: beats.iter().map(|b| b + 0.225).collect(),
+            speech_segments: vec![],
+            silence_segments: vec![],
+            duration_sec: 120.0,
+        };
+        let d = dna();
+        build_channel_edit(GrammarInputs {
+            dna: &d,
+            archetype: "velocity",
+            probes: &probes,
+            cands,
+            perception: &Perception::default(),
+            hook: Some(IconicLine { start_sec: 30.0, end_sec: 32.5, text: "I will end this.".into(), score: 2.0 }),
+            music: Some(&music),
+            drop_song_sec: Some(30.0),
+            analysis: &an,
+            target_sec: Some(target),
+            sfx: &SfxBankPaths::default(),
+            name: "t".into(),
+            focus_character: None,
+        })
+    }
+
+    /// (asset, source in, source out, fx shot json) for every non-hook V1 clip
+    fn shots(tl: &TimelineIR) -> Vec<(String, f64, f64, Value)> {
+        let fx = &tl.metadata["fx"]["clips"];
+        tl.video_tracks[0]
+            .clips
+            .iter()
+            .filter(|c| c.label.as_deref() != Some("hook · dialogue"))
+            .map(|c| (c.asset_id.clone(), c.source_in_sec, c.source_out_sec, fx[&c.id]["shot"].clone()))
+            .collect()
+    }
+
+    fn assert_no_repeats(tl: &TimelineIR) {
+        let sh = shots(tl);
+        for i in 0..sh.len() {
+            for j in i + 1..sh.len() {
+                let (a, b) = (&sh[i], &sh[j]);
+                assert!(
+                    a.0 != b.0 || a.2 <= b.1 + 1e-6 || b.2 <= a.1 + 1e-6,
+                    "source ranges overlap: {:?} vs {:?}",
+                    a,
+                    b
+                );
+                if a.3["cand"] == b.3["cand"] {
+                    // the same candidate twice only as a visibly different variant
+                    assert_ne!(a.3["variant"], b.3["variant"], "exact repeat of cand {}", a.3["cand"]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_pool_never_repeats_a_shot_and_shortens_instead() {
+        // 9 short windows is far fewer than a 24 s velocity edit wants (~30 cuts)
+        let cands: Vec<HeroCandidate> = (0..9).map(|i| cand(i, (i % 10) as f64 / 10.0, 0.4)).collect();
+        let tl = edit_with(&cands, 24.0);
+        assert_no_repeats(&tl);
+        let n = shots(&tl).len();
+        assert!(n >= 6 && n <= 18, "{} shots", n);
+        // every non-hook clip is backed by a real pick (no fallback slot)
+        assert!(tl.video_tracks[0].clips.iter().all(|c| !c.label.as_deref().unwrap_or("").contains("fallback")));
+        // a short pool makes a shorter edit, not a padded one
+        assert!(tl.duration_sec < 24.0, "{}", tl.duration_sec);
+    }
+
+    #[test]
+    fn same_frame_from_two_candidates_counts_as_one_shot() {
+        let mut cands: Vec<HeroCandidate> = (0..30).map(|i| cand(i, (i % 10) as f64 / 10.0, 0.1)).collect();
+        // candidates 1 and 2 show the same frame (identical dHash) at different times
+        cands[2].dhash = cands[1].dhash.clone();
+        let tl = edit_with(&cands, 24.0);
+        assert_no_repeats(&tl);
+        let used: Vec<i64> = shots(&tl).iter().filter_map(|s| s.3["cand"].as_i64()).collect();
+        assert!(!(used.contains(&1) && used.contains(&2)), "both dHash twins used: {:?}", used);
+    }
+
+    #[test]
+    fn same_scene_neighbours_need_a_clearly_different_frame() {
+        let mut a = cand(0, 0.5, 0.3);
+        let mut b = cand(1, 0.5, 0.3);
+        b.start_sec = a.end_sec + 1.0; // next window of the same scene
+        b.end_sec = b.start_sec + 4.0;
+        a.dhash = "00ff00ff00ff00ff".into();
+        b.dhash = "00ff00ff00ff00f0".into(); // 4 bits away: same picture drifting
+        let cands = vec![a.clone(), b.clone()];
+        let mut l = ShotLedger::default();
+        let u = l.try_place(&cands, 0, 0.8).unwrap();
+        l.commit(&cands, u);
+        assert!(l.try_place(&cands, 1, 0.8).is_none());
+        // a genuinely different camera angle in the same scene is fine
+        let mut c2 = cands.clone();
+        c2[1].dhash = "ff00ff00ff00ff00".into();
+        let mut l = ShotLedger::default();
+        let u = l.try_place(&c2, 0, 0.8).unwrap();
+        l.commit(&c2, u);
+        assert!(l.try_place(&c2, 1, 0.8).is_some());
+    }
+
+    #[test]
+    fn large_pool_uses_primaries_only() {
+        let cands: Vec<HeroCandidate> = (0..60).map(|i| cand(i, (i % 10) as f64 / 10.0, 0.3)).collect();
+        let tl = edit_with(&cands, 24.0);
+        assert_no_repeats(&tl);
+        assert!(shots(&tl).iter().all(|s| s.3["variant"] == 0));
+    }
+
+    #[test]
+    fn ledger_variants_need_new_dhash_or_a_crop() {
+        let mut c = cand(0, 0.5, 0.0);
+        c.gate = "PASS_FACE".into();
+        c.face_h = 0.4; // already a tight close-up: no crop variant
+        c.end_sec = c.start_sec + 4.0;
+        c.dhash_q = vec![(c.start_sec + 1.0, c.dhash.clone()), (c.start_sec + 3.0, c.dhash.clone())];
+        let cands = vec![c];
+        let mut l = ShotLedger { max_variants: 5, ..Default::default() };
+        let u = l.try_place(&cands, 0, 0.9).unwrap();
+        assert_eq!(u.variant, 0);
+        l.commit(&cands, u);
+        // static shot (same dHash everywhere), no crop room: no second use
+        assert!(l.try_place(&cands, 0, 0.9).is_none());
+        // a moving shot whose later frame differs may be used once more
+        let mut cands2 = cands.clone();
+        cands2[0].dhash_q[1].1 = format!("{:016x}", !u64::from_str_radix(&cands2[0].dhash, 16).unwrap());
+        let mut l2 = ShotLedger { max_variants: 5, ..Default::default() };
+        let u = l2.try_place(&cands2, 0, 0.9).unwrap();
+        l2.commit(&cands2, u);
+        let v = l2.try_place(&cands2, 0, 0.9).unwrap();
+        assert_eq!(v.variant, 1);
+        assert!((v.center - u.center).abs() >= 0.9);
+        // the variant budget is spent: no third shot from this candidate, nor further variants
+        l2.commit(&cands2, v);
+        assert!(l2.try_place(&cands2, 0, 0.9).is_none());
+        let mut l3 = ShotLedger { max_variants: 0, ..Default::default() };
+        let u = l3.try_place(&cands2, 0, 0.9).unwrap();
+        l3.commit(&cands2, u);
+        assert!(l3.try_place(&cands2, 0, 0.9).is_none(), "variant despite zero budget");
+        assert_eq!(variant_budget(30), 5);
+    }
+
+    #[test]
+    fn hook_gate_prefers_bright_iconic_line() {
+        let l = |t: f64, s: &str| IconicLine { start_sec: t, end_sec: t + 2.0, text: s.into(), score: 1.0 };
+        // most iconic line is near-black; the next one is bright enough
+        let opts = vec![(l(10.0, "dark"), Some(0.03)), (l(50.0, "bright"), Some(0.22)), (l(90.0, "brighter"), Some(0.4))];
+        assert_eq!(pick_bright_hook(&opts, 0.10).unwrap().text, "bright");
+        // nothing clears the floor: the brightest wins
+        let opts = vec![(l(10.0, "a"), Some(0.03)), (l(50.0, "b"), Some(0.07)), (l(90.0, "c"), None)];
+        assert_eq!(pick_bright_hook(&opts, 0.10).unwrap().text, "b");
+        // no measurements at all: keep the priority order
+        let opts = vec![(l(10.0, "a"), None), (l(50.0, "b"), None)];
+        assert_eq!(pick_bright_hook(&opts, 0.10).unwrap().text, "a");
+        assert!(pick_bright_hook(&[], 0.1).is_none());
+    }
+
+    #[test]
+    fn every_archetype_carries_measured_exposure_and_captions() {
+        let d = dna();
+        for (k, a) in d["archetypes"].as_object().unwrap() {
+            let e = &a["exposure"];
+            assert!(e["target_median"].as_f64().unwrap() > 0.08, "{}", k);
+            assert!(e["hook_target_median"].as_f64().unwrap() >= e["target_median"].as_f64().unwrap(), "{}", k);
+            assert!(a["captions"]["scale"].as_f64().unwrap() >= 1.3, "{}", k);
+            assert!(a["measured"]["luma_mean"].is_array() || a["measured"]["luma_mean"].is_number(), "{}", k);
+        }
     }
 
     #[test]

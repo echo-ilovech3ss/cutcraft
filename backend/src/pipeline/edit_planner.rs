@@ -95,6 +95,29 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         sting_on_drop: false,
     },
     EditStyle {
+        id: "edit_showcase",
+        label: "Channel: Character Showcase (Aidyxz-style)",
+        tagline: "Hook line -> soft-flash build -> drop -> 1-beat onset cuts with heavy shake, flashes & zoom punches -> slow-mo name outro (1:1)",
+        framing: "fill",
+        framing_label: "Per-shot face-tracked 1:1",
+        grade_summary: "Clean, lifted shadows, strong highlights",
+        pace_summary: "1-beat cuts (~1.5 cuts/s), ramps every 2nd shot",
+        caption_style_label: "Hook line captions + name title",
+        swatch: ["#0b0d10", "#3b4552", "#f2f2f2"],
+        pre_shot_sec: 0.9,
+        post_shot_sec: 0.45,
+        drop_ratio: 0.3,
+        target_sec: 30.0,
+        pre: &["cut"],
+        drop: "cut",
+        post: &["cut"],
+        ramps: true,
+        phrase_bursts: false,
+        legacy_preset: "movie_edit",
+        whoosh_db: -12.0,
+        sting_on_drop: false,
+    },
+    EditStyle {
         id: "edit_badass",
         label: "Channel: Badass / Villain Edit",
         tagline: "Defining line -> letterbox-slam drop -> 1-beat cuts with downbeat shakes -> slow-mo face outro",
@@ -410,6 +433,7 @@ pub fn style_by_id(id: &str) -> &'static EditStyle {
         "badass" | "villain" => "edit_badass",
         "emotional" | "sad_edit" => "edit_emotional",
         "flow" | "amv_flow" => "edit_flow",
+        "showcase" | "aidyxz" | "aiden" | "character_showcase" => "edit_showcase",
         "sad" | "lofi" => "aesthetic",
         other => other,
     }
@@ -425,7 +449,8 @@ pub fn style_by_id(id: &str) -> &'static EditStyle {
 pub fn infer_style(text: &str) -> Option<&'static str> {
     let l = text.to_lowercase();
     let pairs: &[(&[&str], &str)] = &[
-        (&["character edit", "channel edit", "edit channel", "fan edit", "aiden", "xenoz"], "edit_velocity"),
+        (&["aidyxz", "aiden", "showcase edit", "character showcase"], "edit_showcase"),
+        (&["character edit", "channel edit", "edit channel", "fan edit", "xenoz"], "edit_velocity"),
         (&["badass", "villain", "built different"], "edit_badass"),
         (&["sad edit", "emotional edit", "character arc"], "edit_emotional"),
         (&["flow amv", "amv flow"], "edit_flow"),

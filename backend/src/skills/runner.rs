@@ -1596,7 +1596,9 @@ async fn run_universal_edit(
     } else {
         // Over-generate 96 coarse candidates so `hero_gate.py` (YuNet + YOLOX + SFace + dHash)
         // can strictly cull coolers, walls, doors, TV screens, and logos without running dry.
-        let mut sh = clip_miner::mine_hero_clips(&real_videos, 96).await?;
+        // channel edits need 25-45 *distinct* shots after a strict person/face gate: mine deeper
+        let n_mine = if edit_grammar::archetype_for_style(style.id).is_some() { 240 } else { 96 };
+        let mut sh = clip_miner::mine_hero_clips(&real_videos, n_mine).await?;
         for c in &mut sh.candidates {
             let path = &real_videos[c.asset_index].path;
             c.asset_index = video_probes.iter().position(|p| &p.path == path).unwrap_or(0);
@@ -1673,7 +1675,20 @@ async fn run_universal_edit(
             .filter(|p| p.has_audio && p.duration_sec > 4.0)
             .max_by(|a, b| a.duration_sec.total_cmp(&b.duration_sec))
             .cloned()
-    } else if let Some((beat_path, beat_bpm, beat_drop)) = sfx::ensure_beat_bed_for_style_and_show(&ctx.project_root, &bed_style, &show_hint) {
+    } else if let Some((beat_path, beat_bpm, beat_drop)) = channel_arch
+        .and_then(|a| {
+            // channel edits: archetype + BPM + mood, rotated, never a reference edit's song
+            let av = &channel_dna.as_ref()?["archetypes"][a];
+            let rng = (av["bpm_range"][0].as_f64().unwrap_or(90.0), av["bpm_range"][1].as_f64().unwrap_or(160.0));
+            let moods: Vec<String> = av["moods"].as_array().map(|m| m.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let picked = sfx::pick_beat_for_archetype(&ctx.project_root, &bed_style, rng, &moods);
+            if let Some((_, _, _, id)) = &picked {
+                tracing::info!("channel edit beat bed: {} (archetype {})", id, a);
+            }
+            picked.map(|(p, b, d, _)| (p, b, d))
+        })
+        .or_else(|| sfx::ensure_beat_bed_for_style_and_show(&ctx.project_root, &bed_style, &show_hint))
+    {
         builtin_beat_info = Some((beat_bpm, beat_drop));
         downloader::probe_media(Path::new(&beat_path)).await.ok()
     } else {
@@ -2186,7 +2201,33 @@ async fn run_channel_edit(a: ChannelEditArgs<'_>) -> Result<(TimelineIR, JobExpo
 
     // ---- 4b. hero gate + perception -----------------------------------------------------------
     ctx.update_step("curate", StepStatus::Working, 35, Some("Gating hero shots".into())).await;
-    let gated = run_hero_gate(&ctx.project_root, job_dir, video_probes, sheet, -1.0, -1.0, true).await;
+    // Tiered gating: gate the best-ranked 110 mined windows first; when too few pass (dark
+    // footage), gate the next tier too so the no-repeat planner has enough distinct shots.
+    const TIER: usize = 110;
+    const WANT_SHOTS: usize = 32;
+    let tier1 = clip_miner::ClipSheet { candidates: sheet.candidates.iter().take(TIER).cloned().collect(), ..sheet.clone() };
+    let mut gated = run_hero_gate(&ctx.project_root, job_dir, video_probes, &tier1, -1.0, -1.0, true).await;
+    gated.candidates.retain(|c| c.gate.starts_with("PASS"));
+    let mut tier_start = TIER;
+    while gated.candidates.len() < WANT_SHOTS && tier_start < sheet.candidates.len() {
+        ctx.update_step("curate", StepStatus::Working, 40, Some(format!("Only {} hero shots passed — mining deeper", gated.candidates.len()))).await;
+        let tier = clip_miner::ClipSheet { candidates: sheet.candidates.iter().skip(tier_start).take(TIER).cloned().collect(), ..sheet.clone() };
+        tier_start += TIER;
+        let more = run_hero_gate(&ctx.project_root, job_dir, video_probes, &tier, -1.0, -1.0, true).await;
+        for c in more.candidates.into_iter().filter(|c| c.gate.starts_with("PASS")) {
+            let dup = gated.candidates.iter().any(|k| {
+                (k.asset_index == c.asset_index && (k.start_sec - c.start_sec).abs() < 2.2)
+                    || match (u64::from_str_radix(&k.dhash, 16), u64::from_str_radix(&c.dhash, 16)) {
+                        (Ok(a), Ok(b)) => (a ^ b).count_ones() <= edit_grammar::SAME_SHOT_HAMMING,
+                        _ => false,
+                    }
+            });
+            if !dup {
+                gated.candidates.push(c);
+            }
+        }
+    }
+    tracing::info!("channel edit: {} gated hero shots from {} mined windows", gated.candidates.len(), sheet.candidates.len());
     let mut shot_text = clip_miner::compact_shot_sheet_prompt(&gated);
     let script_block = subtitles::format_story_scenes_for_director(sub_lines, dur0, 3200);
     if !script_block.is_empty() {
@@ -2246,20 +2287,34 @@ async fn run_channel_edit(a: ChannelEditArgs<'_>) -> Result<(TimelineIR, JobExpo
     let hook = if !hook_enabled {
         None
     } else {
-        perception
-            .hook
-            .as_ref()
-            .and_then(|h| {
-                let ls: Vec<&subtitles::TimedLine> =
-                    sub_lines.iter().filter(|l| l.start_sec >= h.start_sec - 0.4 && l.end_sec <= h.end_sec + 0.6).collect();
-                let (f, l) = (ls.first()?, ls.last()?);
-                let text = ls.iter().map(|x| x.text.replace('\n', " ")).collect::<Vec<_>>().join(" ");
-                let ok_end = text.trim_end().ends_with(['.', '!', '?']);
-                (ok_end && l.end_sec - f.start_sec <= 7.5 && !subtitles::overlaps_excluded_quote(&text, &ref_quotes)).then(|| {
-                    show_brief::IconicLine { start_sec: f.start_sec, end_sec: l.end_sec, text, score: 9.0 }
-                })
-            })
-            .or_else(|| brief.iconic_lines.first().cloned())
+        let model_hook = perception.hook.as_ref().and_then(|h| {
+            let ls: Vec<&subtitles::TimedLine> =
+                sub_lines.iter().filter(|l| l.start_sec >= h.start_sec - 0.4 && l.end_sec <= h.end_sec + 0.6).collect();
+            let (f, l) = (ls.first()?, ls.last()?);
+            let text = ls.iter().map(|x| x.text.replace('\n', " ")).collect::<Vec<_>>().join(" ");
+            let ok_end = text.trim_end().ends_with(['.', '!', '?']);
+            (ok_end && l.end_sec - f.start_sec <= 7.5 && !subtitles::overlaps_excluded_quote(&text, &ref_quotes))
+                .then(|| show_brief::IconicLine { start_sec: f.start_sec, end_sec: l.end_sec, text, score: 9.0 })
+        });
+        // Hook brightness gate: the opening must be visible. Measure each candidate line's footage
+        // and take the first (most iconic) one that clears the archetype's floor.
+        let mut options: Vec<show_brief::IconicLine> = model_hook.into_iter().collect();
+        for l in brief.iconic_lines.iter().take(6) {
+            if !options.iter().any(|o| (o.start_sec - l.start_sec).abs() < 1.0) {
+                options.push(l.clone());
+            }
+        }
+        let min_luma = dna["archetypes"][archetype]["exposure"]["hook_min_source_luma"].as_f64().unwrap_or(0.09);
+        let mut measured = Vec::new();
+        for o in options {
+            let y = match video_probes.first() {
+                Some(p) => span_median_luma(&p.path, o.start_sec, o.end_sec.min(o.start_sec + 2.5)).await,
+                None => None,
+            };
+            tracing::info!("hook option {:.1}s luma {:?}: {}", o.start_sec, y, o.text);
+            measured.push((o, y));
+        }
+        edit_grammar::pick_bright_hook(&measured, min_luma)
     };
     ctx.update_step(
         "curate",
@@ -2387,6 +2442,37 @@ async fn run_channel_edit(a: ChannelEditArgs<'_>) -> Result<(TimelineIR, JobExpo
         format!("Built the **{}** timeline ({} shots) but the MP4 render failed. {}", style.label, n_cuts, render_err.unwrap_or_default())
     };
     Ok((timeline, exports, summary, msg))
+}
+
+/// Median luma (0..1) of the active picture (letterbox bars excluded) over `[a, b]` of a video.
+async fn span_median_luma(path: &str, a: f64, b: f64) -> Option<f64> {
+    let (w, h) = (64usize, 36usize);
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", &format!("{:.3}", a.max(0.0)), "-i", path, "-t", &format!("{:.3}", (b - a).max(0.3))])
+        .args(["-an", "-vf", &format!("fps=4,scale={}:{}", w, h), "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .await
+        .ok()?;
+    let px = &out.stdout;
+    let n = px.len() / (w * h);
+    if n == 0 {
+        return None;
+    }
+    // rows that never rise above near-black across the span are letterbox bars
+    let row_max: Vec<u8> = (0..h).map(|r| (0..n).flat_map(|f| px[f * w * h + r * w..f * w * h + (r + 1) * w].iter().copied()).max().unwrap_or(0)).collect();
+    let rows: Vec<usize> = (0..h).filter(|r| row_max[*r] > 24).collect();
+    if rows.is_empty() {
+        return Some(0.0);
+    }
+    let mut meds: Vec<f64> = (0..n)
+        .map(|f| {
+            let mut v: Vec<u8> = rows.iter().flat_map(|r| px[f * w * h + r * w..f * w * h + (r + 1) * w].iter().copied()).collect();
+            v.sort_unstable();
+            v[v.len() / 2] as f64 / 255.0
+        })
+        .collect();
+    meds.sort_by(|x, y| x.total_cmp(y));
+    Some(meds[meds.len() / 2])
 }
 
 /// ML hero-shot quality gate (`hero_gate.py`: YuNet + YOLOX + SFace + dHash): culls coolers,

@@ -61,6 +61,10 @@ try:
     import beat_fx  # type: ignore  # per-beat effect timeline for channel edits
 except Exception:  # pragma: no cover
     beat_fx = None  # type: ignore
+try:
+    import exposure as _exposure  # type: ignore  # adaptive per-shot exposure for channel edits
+except Exception:  # pragma: no cover
+    _exposure = None  # type: ignore
 
 # =============================================================================
 # Easing
@@ -524,7 +528,9 @@ def _render_neon_word_bgra(wd: str, font: ImageFont.ImageFont, size: int, glow_r
         gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(6, size // 8)))
         core_fill = (255, 255, 255, 255)
 
-    ImageDraw.Draw(core).text((tx, ty), wd, font=font, fill=core_fill, stroke_width=max(1, size // 48), stroke_fill=(0, 0, 0, 140))
+    stroke_w = max(1, int(size * CAPTION_STROKE)) if CAPTION_STROKE > 0 else max(1, size // 48)
+    stroke_a = 235 if CAPTION_STROKE > 0 else 140
+    ImageDraw.Draw(core).text((tx, ty), wd, font=font, fill=core_fill, stroke_width=stroke_w, stroke_fill=(0, 0, 0, stroke_a))
 
     comp = Image.alpha_composite(sh, gl_wide)
     comp = Image.alpha_composite(comp, gl_tight)
@@ -560,15 +566,15 @@ def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pi
                   else (0.064 if glow_pill
                         else (0.052 if kind == "bold" and look.caption_pos == "top_bar" else 0.054)))
         )
-    size = int(w * 0.056) if spoken_mode else int(w * base_scale)
+    size = int(w * 0.056 * CAPTION_SCALE) if spoken_mode else int(w * base_scale)
     font = load_font("viral_ae" if spoken_mode else kind, size)
     max_w = int(w * 0.84)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
     words = disp.split()
     if spoken_mode and len(words) == 1:
         kw_rgb = _style_accent_rgb(look)
-        big_font = load_font("viral_ae", int(w * 0.064))
-        return _render_neon_word_bgra(words[0], big_font, int(w * 0.064), kw_rgb)
+        big_font = load_font("viral_ae", int(w * 0.064 * CAPTION_SCALE))
+        return _render_neon_word_bgra(words[0], big_font, int(w * 0.064 * CAPTION_SCALE), kw_rgb)
     lines: List[str] = []
     cur = ""
     for wd in words:
@@ -635,6 +641,31 @@ class WordPopCue:
     cy: int
 
 
+# Channel edits set these from fx.captions (measured: edit channels' caption line height is ~5-6.5 %
+# of frame height, about 1.5x what we shipped in round 1).
+CAPTION_SCALE = 1.0
+CAPTION_STROKE = 0.0  # extra outline width as a fraction of font size (0 = style default)
+
+
+def caption_scrim(frame: np.ndarray, cy: int, band_h: int, max_bg: float = 112.0) -> None:
+    """Guarantees white-caption contrast: if the picture behind the caption band is brighter than
+    `max_bg` (luma, ~4.5:1 against white), darken a feathered band just enough. In place."""
+    H, W = frame.shape[:2]
+    y0, y1 = max(0, cy - band_h // 2), min(H, cy + band_h // 2)
+    if y1 - y0 < 4:
+        return
+    band = frame[y0:y1, int(W * 0.08):int(W * 0.92)]
+    g = cv2.cvtColor(cv2.resize(band, (64, 16), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    bright = float(np.percentile(g, 85))
+    if bright <= max_bg:
+        return
+    k = max_bg / bright
+    yy = np.arange(y1 - y0, dtype=np.float32)
+    feather = np.clip(np.minimum(yy, (y1 - y0 - 1) - yy) / max(1.0, (y1 - y0) * 0.3), 0.0, 1.0)
+    m = (1.0 - (1.0 - k) * feather)[:, None, None]
+    frame[y0:y1] = np.clip(frame[y0:y1].astype(np.float32) * m, 0, 255).astype(np.uint8)
+
+
 def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, look: Look, is_hook: bool = False, spoken_mode: bool = False) -> Optional[WordPopCue]:
     """Pre-renders transparent word BGRA sprites for word-by-word elastic pop."""
     text = " ".join((text or "").split())
@@ -644,7 +675,7 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
     upper = True if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook))
     disp = text.upper() if upper else text
     base_scale = 0.056 if spoken_mode else (0.050 if kind in ("bold", "clean") else (0.052 if kind == "white_red" else 0.050))
-    size = int(w * base_scale)
+    size = int(w * base_scale * CAPTION_SCALE)
     font = load_font("viral_ae" if spoken_mode else kind, size)
     max_w = int(w * 0.82)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
@@ -660,7 +691,7 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
             cur = [wd]
     if cur:
         lines.append(cur)
-    lines = lines[:2]
+    lines = lines[:3]
     flat_words = [wd for ln in lines for wd in ln]
     if not flat_words:
         return None
@@ -945,8 +976,14 @@ class ClipStream:
 
     def __init__(self, key: str, path: str, media_type: str, src_start: float, src_end: float,
                  src_fps: float, src_w: int, src_h: int, out_w: int, out_h: int, look: Look,
-                 max_ahead: int = 36, asset_dur: float = 0.0, cache_dir: Optional[str] = None) -> None:
+                 max_ahead: int = 36, asset_dur: float = 0.0, cache_dir: Optional[str] = None,
+                 exposure_cfg: Optional[Dict[str, Any]] = None) -> None:
         self.key = key
+        # adaptive exposure (channel edits): lifts dark shots to the measured reference range
+        self.exposure = (
+            _exposure.AdaptiveExposure(_exposure.ExposureCfg.from_dict(exposure_cfg))
+            if (_exposure is not None and exposure_cfg) else None
+        )
         self.path = path
         self.media_type = media_type
         self.src_start = max(0.0, src_start)
@@ -1014,6 +1051,13 @@ class ClipStream:
         return self.dec_w, self.dec_h
 
     def _postprocess(self, f: np.ndarray) -> np.ndarray:
+        if self.exposure is not None:
+            # denoise -> levels/gamma -> highlight shoulder -> local contrast, THEN the look LUT,
+            # THEN a shadow-aware sharpen (never sharpen the noise the lift exposed)
+            f = self.exposure.process(f)
+            if self.lut is None:
+                self.lut = build_grade_lut(self.look, 1.0)
+            return _exposure.shadow_aware_sharpen(cv2.LUT(f, self.lut), 0.45, 1.2)
         if self.lut is None:
             self.lut = self._clip_lut(f)
         graded = cv2.LUT(f, self.lut)
@@ -1249,6 +1293,7 @@ class ClipPlan:
     need_hi: float = 0.0
     stream: Optional[ClipStream] = None
     knots: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
+    crop_zoom: float = 1.0  # punch-in crop variant (no-repeat planner)
 
     @property
     def dur(self) -> float:
@@ -1393,6 +1438,11 @@ def render(spec_path: str, out_path: str) -> None:
             flash_on_drop=False, strobe=False, impact_frames=False, caption_anim="word_pop",
             cut_snap=0.0, cut_tilt=0.0, roll_sway=0.0, ghost_trail=False, max_gain=2.2,
         )
+    global CAPTION_SCALE, CAPTION_STROKE
+    cap_cfg = fx.get("captions") if isinstance(fx.get("captions"), dict) else {}
+    CAPTION_SCALE = clamp(float(cap_cfg.get("scale", 1.0)), 0.6, 2.0)
+    CAPTION_STROKE = clamp(float(cap_cfg.get("stroke", 0.0)), 0.0, 0.12)
+    cap_max_bg = float(cap_cfg.get("max_bg_luma", 0.0))
     bw_post_drop = bool(fx.get("bw_post_drop", False))
     bw_to_color = bool(fx.get("bw_to_color", False))
     quality = str(spec.get("quality") or ("preview" if spec.get("fast_preview") else "final"))
@@ -1425,6 +1475,7 @@ def render(spec_path: str, out_path: str) -> None:
             idx=i, clip=c, asset=a, start=st, end=en, src_in=s_in, src_out=max(s_in + 0.05, s_out),
             speed=spd, ramp=bool(cf.get("ramp")), drift=str(cf.get("drift") or drifts[i % len(drifts)]),
         ))
+        plans[-1].crop_zoom = clamp(float(cf.get("crop_zoom") or 1.0), 1.0, 2.0)
         kn = cf.get("ramp_knots")
         if beat_fx is not None and isinstance(kn, list) and len(kn) >= 2 and cf.get("ramp"):
             plans[-1].knots = beat_fx.knots_curve(kn)
@@ -1476,6 +1527,19 @@ def render(spec_path: str, out_path: str) -> None:
     use_flow = look.flow and quality != "draft"
     flow = FlowInterpolator(W, H, fine=(quality == "final")) if use_flow else None
 
+    exp_base = fx.get("exposure") if (channel and isinstance(fx.get("exposure"), dict)) else None
+
+    def exposure_for(p: ClipPlan) -> Optional[Dict[str, Any]]:
+        if not exp_base:
+            return None
+        cfg = {k: v for k, v in exp_base.items() if isinstance(v, (int, float))}
+        sec = str((clip_fx.get(str(p.clip.get("id")), {}) or {}).get("section") or "")
+        if sec == "hook" or p.start < 0.05:
+            # the opening frames decide retention: brighter target + a stronger lift cap
+            cfg["target_median"] = float(exp_base.get("hook_target_median", cfg.get("target_median", 0.2) * 1.25))
+            cfg["max_gain"] = float(exp_base.get("hook_max_gain", cfg.get("max_gain", 2.6) * 1.2))
+        return cfg
+
     def open_stream(p: ClipPlan) -> None:
         if p.stream is not None:
             return
@@ -1485,7 +1549,7 @@ def render(spec_path: str, out_path: str) -> None:
             src_start=float(p.clip["_src_lo"]), src_end=float(p.clip["_src_hi"]),
             src_fps=float(a.get("fps") or 30.0), src_w=int(a.get("width") or W), src_h=int(a.get("height") or H),
             out_w=W, out_h=H, look=look, asset_dur=float(a.get("duration_sec") or 0.0),
-            cache_dir=reframe_cache_dir,
+            cache_dir=reframe_cache_dir, exposure_cfg=exposure_for(p),
         )
 
     def sample(p: ClipPlan, t: float) -> Tuple[np.ndarray, float]:
@@ -1761,6 +1825,10 @@ def render(spec_path: str, out_path: str) -> None:
         cx_n, cy_n, z_t, mode = 0.5, 0.5, 1.0, "static"
         if _sample_reframe is not None and p.stream is not None and p.stream.track:
             cx_n, cy_n, z_t, mode, _ = _sample_reframe(p.stream.track, s_t)
+        if p.crop_zoom > 1.01:
+            z_t *= p.crop_zoom
+            if mode == "fit":
+                mode = "static"
 
         # Establishing / no-subject shot: show full active width on dark blurred backdrop (NEVER zoom into a wall!)
         if mode == "fit" and sw > sh * (W / max(1, H)) * 1.12:
@@ -2209,6 +2277,8 @@ def render(spec_path: str, out_path: str) -> None:
                 pill_x0 = 0
                 pill_h, pill_w = wc.pill_bgra.shape[:2]
                 y_pill_top = wc.cy - pill_h // 2
+                if cap_max_bg > 0:
+                    caption_scrim(frame, wc.cy, int(pill_h * 1.6), cap_max_bg)
                 overlay_bgra(frame, wc.pill_bgra, W // 2, wc.cy, op)
                 frac = age / dur_c
                 for ws in wc.words:
@@ -2259,6 +2329,8 @@ def render(spec_path: str, out_path: str) -> None:
                         cy = int(H * 0.67)
                     else:
                         cy = int(H * 0.76)
+                    if cap_max_bg > 0:
+                        caption_scrim(frame, cy, int(l2.shape[0] * 1.4), cap_max_bg)
                     overlay_bgra(frame, l2, W // 2, cy, op)
                     break
 

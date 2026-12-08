@@ -729,7 +729,8 @@ pub fn load_excluded_ref_quotes(project_root: &Path, show_hint: &str) -> Vec<Str
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
         return Vec::new();
     };
-    let hint_l = show_hint.to_ascii_lowercase();
+    // filenames use '_' / '.' / '-' between words ("Breaking_Bad_S01E01")
+    let hint_l = show_hint.to_ascii_lowercase().replace(['_', '.', '-'], " ");
     let mut quotes = Vec::new();
     if let Some(arr) = val.get("references").and_then(|v| v.as_array()) {
         for r in arr {

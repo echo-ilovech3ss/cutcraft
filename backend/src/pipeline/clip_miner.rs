@@ -50,6 +50,12 @@ pub struct HeroCandidate {
     pub slop_prob: f32,
     #[serde(default)]
     pub gate: String,
+    /// 64-bit dHash (hex) of the window's middle frame, from `hero_gate.py`.
+    #[serde(default)]
+    pub dhash: String,
+    /// `[source time, dHash hex]` at 25/50/75 % of the window (real sub-shots vs repeats).
+    #[serde(default)]
+    pub dhash_q: Vec<(f64, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,7 +100,7 @@ struct StyleProfile {
 /// the top `max_candidates` highest-drama moments.
 pub async fn mine_hero_clips(probes: &[VideoProbe], max_candidates: usize) -> Result<ClipSheet> {
     let total_source_sec: f64 = probes.iter().map(|p| p.duration_sec.max(0.0)).sum();
-    let limit = max_candidates.clamp(1, 120);
+    let limit = max_candidates.clamp(1, 256);
 
     if probes.is_empty() {
         return Ok(ClipSheet {
@@ -208,6 +214,8 @@ async fn mine_single_probe(asset_index: usize, probe: &VideoProbe) -> Result<Vec
             char_ids: Vec::new(),
             slop_prob: 0.0,
             gate: String::new(),
+            dhash: String::new(),
+            dhash_q: vec![],
         }]);
     }
 
@@ -557,6 +565,8 @@ fn score_window(
         char_ids: Vec::new(),
         slop_prob: 0.0,
         gate: String::new(),
+        dhash: String::new(),
+        dhash_q: vec![],
     })
 }
 

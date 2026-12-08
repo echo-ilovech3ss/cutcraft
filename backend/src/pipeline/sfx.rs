@@ -816,6 +816,112 @@ fn synth_horror_sting() -> Vec<(f32, f32)> {
 /// Returns `(wav_path, bpm, drop_sec)` for the real music bed mapped to `style_id`.
 /// Prefers real songs in `assets/beats/catalog.json` and skips any track whose `seen_in_refs`
 /// matches `show_hint` so CutCraft never copies a reference Short's song+show pairing.
+/// Songs any analysed reference edit used (`blocked_songs` + every `song_norm` in
+/// `data/research/ref_fingerprints.json`), normalised to lowercase alphanumerics + spaces.
+pub fn reference_blocked_songs(project_root: &Path) -> Vec<String> {
+    let p = project_root.join("data").join("research").join("ref_fingerprints.json");
+    let Ok(raw) = fs::read_to_string(p) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return vec![] };
+    let mut out: Vec<String> = v["blocked_songs"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(norm_song)).collect()).unwrap_or_default();
+    if let Some(refs) = v["references"].as_array() {
+        for r in refs {
+            if let Some(sn) = r["song_norm"].as_str() {
+                let sn = norm_song(sn);
+                // titles of the Lanterns refs are show names, not songs
+                if sn.len() >= 4 && !sn.contains("lantern") && !out.contains(&sn) {
+                    out.push(sn);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn norm_song(s: &str) -> String {
+    let l: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect();
+    l.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// True when a catalog track is (or was used by) a reference edit: it lists `seen_in_refs`, or its
+/// title contains a blocked song name (as whole words).
+pub fn track_is_reference_blocked(t: &serde_json::Value, blocked: &[String]) -> bool {
+    if t["seen_in_refs"].as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+        return true;
+    }
+    let title = format!(" {} ", norm_song(t["title"].as_str().unwrap_or("")));
+    blocked.iter().any(|b| !b.is_empty() && title.contains(&format!(" {} ", b)))
+}
+
+/// Scores a catalog track for an archetype: style tag, BPM inside the archetype range (half/double
+/// time counts), mood overlap, minus a penalty for recently used tracks (rotation).
+pub fn score_track(t: &serde_json::Value, style: &str, bpm_range: (f64, f64), moods: &[String], recent: &[String]) -> f64 {
+    let mut sc = 0.0;
+    if t["styles"].as_array().map(|a| a.iter().any(|x| x.as_str().map(|x| x.eq_ignore_ascii_case(style)).unwrap_or(false))).unwrap_or(false) {
+        sc += 3.0;
+    }
+    let bpm = t["bpm"].as_f64().unwrap_or(0.0);
+    let in_range = |b: f64| b >= bpm_range.0 - 2.0 && b <= bpm_range.1 + 2.0;
+    if bpm > 0.0 {
+        if in_range(bpm) {
+            sc += 2.0;
+        } else if in_range(bpm * 2.0) || in_range(bpm * 0.5) {
+            sc += 1.0;
+        } else {
+            sc -= 1.5;
+        }
+    }
+    let tm: Vec<String> = t["moods"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_lowercase())).collect()).unwrap_or_default();
+    sc += moods.iter().filter(|m| tm.contains(&m.to_lowercase())).count() as f64 * 0.8;
+    let id = t["id"].as_str().unwrap_or("");
+    if let Some(pos) = recent.iter().position(|r| r == id) {
+        // most recent use costs most; 3+ renders ago is forgotten
+        sc -= [6.0, 3.5, 1.5].get(pos).copied().unwrap_or(0.0);
+    }
+    sc
+}
+
+/// Picks the beat bed for a channel edit by archetype, BPM and mood, rotating through the catalog
+/// (recent picks are penalised, history in `data/research/beat_rotation.json`) and never returning
+/// a track that a reference edit used. Returns (path, bpm, drop_sec, track id).
+pub fn pick_beat_for_archetype(
+    project_root: &Path,
+    style: &str,
+    bpm_range: (f64, f64),
+    moods: &[String],
+) -> Option<(String, f64, f64, String)> {
+    let beats_dir = project_root.join("assets").join("beats");
+    let cat: serde_json::Value = serde_json::from_str(&fs::read_to_string(beats_dir.join("catalog.json")).ok()?).ok()?;
+    let blocked = reference_blocked_songs(project_root);
+    let rot_path = project_root.join("data").join("research").join("beat_rotation.json");
+    let mut recent: Vec<String> = fs::read_to_string(&rot_path)
+        .ok()
+        .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
+        .and_then(|v| v["recent"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
+        .unwrap_or_default();
+    let best = cat["tracks"]
+        .as_array()?
+        .iter()
+        .filter(|t| !track_is_reference_blocked(t, &blocked))
+        .filter(|t| {
+            t["file"].as_str().map(|f| fs::metadata(beats_dir.join(f)).map(|m| m.len() > 44_100).unwrap_or(false)).unwrap_or(false)
+        })
+        .map(|t| (score_track(t, style, bpm_range, moods, &recent), t))
+        .max_by(|a, b| a.0.total_cmp(&b.0))?
+        .1;
+    let id = best["id"].as_str().unwrap_or("").to_string();
+    recent.retain(|r| r != &id);
+    recent.insert(0, id.clone());
+    recent.truncate(6);
+    let _ = fs::create_dir_all(rot_path.parent()?);
+    let _ = fs::write(&rot_path, serde_json::to_string_pretty(&serde_json::json!({ "recent": recent })).unwrap_or_default());
+    Some((
+        beats_dir.join(best["file"].as_str()?).to_string_lossy().to_string(),
+        best["bpm"].as_f64().filter(|x| *x > 40.0).unwrap_or(120.0),
+        best["drop_sec"].as_f64().filter(|x| *x > 0.5).unwrap_or(18.0),
+        id,
+    ))
+}
+
 pub fn ensure_beat_bed_for_style(project_root: &Path, style_id: &str) -> Option<(String, f64, f64)> {
     ensure_beat_bed_for_style_and_show(project_root, style_id, "")
 }
@@ -1354,5 +1460,28 @@ mod tests {
         assert!(h_track.clips.iter().any(|c| c.asset_id == "sfx-horror-sting"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn beat_picker_skips_reference_songs_and_rotates() {
+        let blocked = vec![norm_song("Money Trees"), norm_song("FE!N")];
+        let t = |id: &str, title: &str, styles: &[&str], bpm: f64, moods: &[&str], refs: &[&str]| {
+            serde_json::json!({ "id": id, "title": title, "styles": styles, "bpm": bpm, "moods": moods, "seen_in_refs": refs })
+        };
+        assert!(track_is_reference_blocked(&t("a", "Kendrick - Money Trees (slowed)", &["velocity"], 140.0, &[], &[]), &blocked));
+        assert!(track_is_reference_blocked(&t("b", "Some Track", &["velocity"], 140.0, &[], &["lanterns"]), &blocked));
+        assert!(!track_is_reference_blocked(&t("c", "Moneytree Drive", &["velocity"], 140.0, &[], &[]), &blocked));
+        let moods = vec!["menace".to_string()];
+        let x = t("x", "X", &["velocity"], 143.0, &["menace"], &[]);
+        let y = t("y", "Y", &["dark_psych"], 143.0, &["menace", "tension"], &[]);
+        // fresh: the style-tagged track wins
+        assert!(score_track(&x, "velocity", (120.0, 165.0), &moods, &[]) > score_track(&y, "velocity", (120.0, 165.0), &moods, &[]));
+        // right after x was used, rotation hands the next render to y
+        let recent = vec!["x".to_string()];
+        assert!(score_track(&x, "velocity", (120.0, 165.0), &moods, &recent) < score_track(&y, "velocity", (120.0, 165.0), &moods, &recent));
+        // out-of-range BPM is penalised (half/double time counts as in range)
+        let slow = t("s", "S", &["velocity"], 70.0, &[], &[]);
+        let off = t("o", "O", &["velocity"], 100.0, &[], &[]);
+        assert!(score_track(&slow, "velocity", (120.0, 165.0), &[], &[]) > score_track(&off, "velocity", (120.0, 165.0), &[], &[]));
     }
 }

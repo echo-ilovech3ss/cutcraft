@@ -114,6 +114,10 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
     # rejection is unchanged, so coolers, doors and TV screens still never pass.
     face_sharp_min = 18.0 if relaxed else 35.0
     person_sharp_min = 15.0 if relaxed else 30.0
+    # Non-dialogue montage shots must show a character: person-only (no face) passes need a
+    # confident, tall, upright person box (round 2: smoke + hand-over-box inserts got through).
+    person_conf_min = 0.55
+    person_h_min = 0.38
     probes = data.get("probes") or []
     cands = data.get("candidates") or []
     if not probes or not cands:
@@ -147,7 +151,8 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
                 continue
             dur = max(0.3, en - st)
             sample_ts = [st + dur * 0.25, st + dur * 0.50, st + dur * 0.75]
-            frames = [f for f in (_grab_frame_cap(cap, t) for t in sample_ts) if f is not None]
+            frames_t = [(t, f) for t, f in ((t, _grab_frame_cap(cap, t)) for t in sample_ts) if f is not None]
+            frames = [f for _, f in frames_t]
             if not frames:
                 continue
 
@@ -166,6 +171,8 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
             mid_frame = frames[len(frames) // 2]
             dh, dw = mid_frame.shape[:2]
             dh64 = compute_dhash64(mid_frame)
+            # per-sample hashes (25/50/75 %) so the planner can tell real sub-shots apart from repeats
+            q_hashes = [[round(t, 3), format(compute_dhash64(f), "016x")] for t, f in frames_t]
 
             for f in frames:
                 fh_, fw_ = f.shape[:2]
@@ -199,7 +206,14 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
                     p0 = persons[0]
                     p_area = float(p0[2] * p0[3]) / max(1.0, float(fw_ * fh_))
                     sh = box_sharpness(f, p0[:4])
-                    if p_area >= 0.06 and sh >= person_sharp_min:
+                    # A real character, not a hand over a box or a smoke plume: confident, tall
+                    # enough to hold a head + torso, and not a wide sliver (arms / props).
+                    plausible = (
+                        float(p0[4]) >= person_conf_min
+                        and float(p0[3]) >= fh_ * person_h_min
+                        and float(p0[3]) >= float(p0[2]) * 0.75
+                    )
+                    if p_area >= 0.06 and sh >= person_sharp_min and plausible:
                         person_hits += 1
                         if p_area > best_p_area:
                             best_p_area = p_area
@@ -225,7 +239,7 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
             elif relaxed and face_hits == 1 and best_face_score >= 0.66:
                 gate = "PASS_FACE"
                 slop_prob = 0.18
-            elif relaxed and person_hits >= 2 and best_p_area >= 0.06:
+            elif relaxed and person_hits >= 2 and best_p_area >= 0.10:
                 gate = "PASS_PERSON"
                 slop_prob = 0.3
             else:
@@ -241,6 +255,8 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
             c_copy["subject_cx"] = round(best_face_cx if gate == "PASS_FACE" else best_p_cx, 4)
             c_copy["slop_prob"] = round(slop_prob, 3)
             c_copy["gate"] = gate
+            c_copy["dhash"] = format(dh64, "016x")
+            c_copy["dhash_q"] = q_hashes
             evaluated.append(c_copy)
             embs_for_cluster.append(best_emb)
             dhashes.append(dh64)
@@ -278,7 +294,7 @@ def gate_candidates(data: Dict[str, Any], dlg_start: float = -1.0, dlg_end: floa
             continue
         deduped.append(c)
         kept_hashes.append(dh64)
-        if len(deduped) >= (64 if relaxed else 32):
+        if len(deduped) >= (96 if relaxed else 32):
             break
 
     # Lock the Drop Hero Shot at index 0: protagonist's largest crisp face (face_h >= 0.16)

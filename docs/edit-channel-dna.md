@@ -57,7 +57,8 @@ OUTRO 4-8 beats   twixtor slow-motion face close-up (the emotional landing), opt
 | `velocity` | 18–30 s | 120–165 | phonk, Brazilian funk, slowed hard trap | crushed teal shadows, red accent, B&W outro |
 | `badass` | 20–32 s | 90–150 | dark phonk, hard trap, dark synth | teal/orange, high contrast, letterbox drop |
 | `emotional` | 22–40 s | 60–100 | slowed + reverb ballad, piano, lo-fi | warm faded, B&W hook into colour, halation |
-| `flow` | 30–60 s | 85–140 | alt / j-rock, melodic EDM | clean, saturated, glow |
+| `flow` | 20–40 s | 85–140 | alt / j-rock, melodic EDM | clean, saturated, glow |
+| `showcase` | 24–45 s | 100–150 | slowed hip-hop / alt rap, phonk | clean, lifted shadows, hot highlights, 1:1 |
 
 ## Show understanding (required before cutting)
 
@@ -66,3 +67,30 @@ OUTRO 4-8 beats   twixtor slow-motion face close-up (the emotional landing), opt
 3. **Shortlist iconic lines.** Prefer complete, short, declarative lines with weight: threats, vows, confessions and identity statements, especially ones followed by a dramatic pause. Exclude reference-fingerprinted quotes.
 4. **Find action windows.** Look for subtitle-free stretches with high motion from the clip miner (fights, chases, transformations).
 5. **Perception, not editing.** The Director (Gemini or another vision model) returns only perception data: `focus_character`, a one-sentence `edit_thesis`, and timestamped `moments` (`fight`, `transformation`, `iconic_line`, `emotional_peak`, `reveal`, `establishing`, `reaction`) with intensity and face visibility. Rust validates and clamps every field. The deterministic grammar above decides cuts, ramps and effects. The model never picks frame numbers, transitions or effects.
+
+## Round 2: measured numbers (2026-12-08)
+
+We measured 17 popular public edits (YouTube, 22K to 11M views) instead of relying on write-ups. Each was fetched at 360p into a scratch folder outside the repo, analysed, and then deleted. Every one is in the fingerprint blacklist (`data/research/ref_fingerprints.json`: its song goes into `blocked_songs` for every show, and its quotes and captions are blocked for its show).
+
+| Archetype | Channels / edits sampled | Cuts/s (post-drop) | Shot median | Beats per cut | Flashes /10 s | Shakes /10 s | Luma mean (p50 / p95) | Saturation | Dark frames |
+|---|---|---|---|---|---|---|---|---|---|
+| velocity (anime AMV) | Flimzy, Akane, sanchezae, Noctryxae | 1.4–1.85 | 0.38–0.60 s | ~1 | 1.7–7.8 | 0.9–1.9 | 60–101 (32–92 / 173–209) | 90–137 | 15–27 % |
+| badass (movie/TV phonk) | Jemartob, jack jeans, luxoper, LOREBOUND, richy | 0.8–1.74 | 0.57–1.2 s | 1.4–2.1 | 0–1.7 | 0–0.4 | 40–62 (12–32 / 104–169) | 56–134 | 35–62 % |
+| emotional (sad edit) | ticedit, Yuuki., Visuals | 0.49–0.85 | 0.72–1.9 s | 2.1–4.9 | 0.3–2.5 | ~0 | 50–107 (26–96 / 101–187) | 88–127 | 8–57 % |
+| flow (YouTube flow edit) | Iruzen, kazneth, GOJO | 0.93–2.44 | 0.25–0.8 s | 0.6–1.9 | 2.5–4.8 | 1.7–5.1 | 46–79 (20–60 / 113–191) | 37–124 | 27–55 % |
+| **showcase** (new) | Aidyxz Edits (live-action TV) | 1.51 | 0.50 s | 0.94 (68 % on onsets) | 4.4 | 2.6 | 68 (33 / 172), 1:1 frame | 82 | 32 % |
+| (AidenManEdits, cars) | AidenManEdits | 0.75 | 1.35 s | 2.65 | 0.4 | 0 | 95 (67 / 242) | 54 | 15 % |
+
+Luma is 0-255 over the full frame. Cuts land on a beat or half-beat 48–87 % of the time (±80 ms). Burned-in caption lines are 4–6.5 % of the frame height (median 5.8 %), centred at about 60–70 % down the frame.
+
+"Aiden edits" most likely means **AidenManEdits** (1M+ subs). That channel cuts cars, not characters: it's bright, slow and very contrasty. The character channel with a similar name is **Aidyxz Edits**. Its live-action showcase style became the new `showcase` archetype (`/edit-showcase`, 1:1).
+
+**What this changed:**
+- **Exposure, the main lesson.** Reference edits are not "brighter shadows": they have deep blacks (p5 ≈ 1–20) *and* hot highlights (p95 ≈ 105–210), with an RMS contrast of 35–58. Round-1 Daredevil came out at p95 92, contrast 32 and 58 % dark frames, which reads as murky. `backend/scripts/exposure.py` runs per shot: chroma denoise plus shadow-weighted luma smoothing, then levels (white point stretched toward the archetype's `target_p95`), then gamma to `target_median`, then a highlight shoulder, then a CLAHE gain map. A shadow-aware sharpen comes after the look LUT. The targets live in each archetype's `exposure` block. The hook gets `hook_target_median`.
+- Saturation was too high (ours 146 against a reference median of about 100), so the grades now run at 0.74–0.82.
+- `velocity.main.min_shot_sec` is 0.38, giving true 1-beat cuts as measured. `badass` cuts every 2 beats and only shakes on the drop (the references barely shake). `flow` is fast and smooth, not slow.
+- Captions are 1.45x larger with a solid outline, and a contrast scrim darkens the band behind them only when the picture there is brighter than luma 112 (about 4.5:1 against white).
+- **Hook gate.** The hook line is the most iconic line whose footage reaches `hook_min_source_luma` (median luma of the active picture). If none does, the brightest line wins. `render_qa.py` fails a render if its hook averages below luma 40.
+- **No repeats.** The planner gives each shot a non-overlapping source range. A shot whose frame dHash matches an earlier pick counts as the same shot. A candidate can be used a second time only as a sub-range whose own dHash is new, or as a punch-in crop of an unused sub-range. When the pool runs dry, the edit gets shorter (cuts merge into longer shots) instead of repeating. Channel jobs mine 240 windows and gate them in tiers of 110 until 32 shots pass.
+- **Music.** The bed is picked by archetype style, BPM range and mood, rotated (recent picks are penalised, `data/research/beat_rotation.json`), and is never a track listed in `seen_in_refs` or `blocked_songs`.
+- **Gap:** we do not pull anime footage, so the anime velocity numbers drive the archetype parameters but have not been test-rendered on anime sources.
