@@ -1,6 +1,49 @@
 {
   "tracks": [
     {
+      "id": "after_dark_anthem",
+      "file": "after_dark_anthem.wav",
+      "title": "Mr.Kitty - After Dark (Slowed & Reverb Instrumental)",
+      "styles": [
+        "cinematic",
+        "story",
+        "smooth"
+      ],
+      "mood": "emotional_tension",
+      "moods": [
+        "grief",
+        "tension",
+        "awe",
+        "emotional"
+      ],
+      "seen_in_refs": [],
+      "bpm": 139.7,
+      "drop_sec": 30.93,
+      "duration_sec": 130.0,
+      "beats_count": 153
+    },
+    {
+      "id": "metamorphosis_phonk",
+      "file": "metamorphosis_phonk.wav",
+      "title": "INTERWORLD - METAMORPHOSIS (Slowed & Reverb)",
+      "styles": [
+        "velocity",
+        "hype"
+      ],
+      "mood": "dark_phonk_drive",
+      "moods": [
+        "menace",
+        "swagger",
+        "triumph",
+        "tension"
+      ],
+      "seen_in_refs": [],
+      "bpm": 143.6,
+      "drop_sec": 14.09,
+      "duration_sec": 130.0,
+      "beats_count": 314
+    },
+    {
       "id": "cinema_epic",
       "file": "cinema_epic.wav",
       "title": "KINO - Spokoynaya Noch (Slowed Edit Instrumental)",
@@ -13,7 +56,15 @@
       "bpm": 103.4,
       "drop_sec": 47.41,
       "duration_sec": 135.0,
-      "beats_count": 229
+      "beats_count": 229,
+      "seen_in_refs": [
+        "lanterns"
+      ],
+      "moods": [
+        "grief",
+        "emotional",
+        "awe"
+      ]
     },
     {
       "id": "phonk_velocity",
@@ -26,7 +77,15 @@
       "bpm": 107.7,
       "drop_sec": 41.75,
       "duration_sec": 88.33,
-      "beats_count": 158
+      "beats_count": 158,
+      "seen_in_refs": [
+        "lanterns"
+      ],
+      "moods": [
+        "swagger",
+        "menace",
+        "tension"
+      ]
     },
     {
       "id": "hype_phonk",
@@ -40,7 +99,14 @@
       "bpm": 136.0,
       "drop_sec": 28.1,
       "duration_sec": 131.01,
-      "beats_count": 292
+      "beats_count": 292,
+      "seen_in_refs": [
+        "lanterns"
+      ],
+      "moods": [
+        "swagger",
+        "triumph"
+      ]
     },
     {
       "id": "dark_psych",
@@ -53,7 +119,14 @@
       "bpm": 143.6,
       "drop_sec": 40.05,
       "duration_sec": 135.0,
-      "beats_count": 324
+      "beats_count": 324,
+      "seen_in_refs": [],
+      "moods": [
+        "tension",
+        "menace",
+        "grief",
+        "dread"
+      ]
     },
     {
       "id": "lofi_aesthetic",
@@ -66,7 +139,13 @@
       "bpm": 78.3,
       "drop_sec": 27.1,
       "duration_sec": 126.8,
-      "beats_count": 130
+      "beats_count": 130,
+      "seen_in_refs": [],
+      "moods": [
+        "grief",
+        "emotional",
+        "awe"
+      ]
     },
     {
       "id": "horror_dread",
@@ -79,7 +158,13 @@
       "bpm": 117.5,
       "drop_sec": 33.04,
       "duration_sec": 95.92,
-      "beats_count": 177
+      "beats_count": 177,
+      "seen_in_refs": [],
+      "moods": [
+        "dread",
+        "menace",
+        "tension"
+      ]
     },
     {
       "id": "anime_overdrive",
@@ -92,7 +177,14 @@
       "bpm": 92.3,
       "drop_sec": 30.51,
       "duration_sec": 124.46,
-      "beats_count": 193
+      "beats_count": 193,
+      "seen_in_refs": [
+        "lanterns"
+      ],
+      "moods": [
+        "menace",
+        "triumph"
+      ]
     }
   ]
 }

@@ -19,8 +19,26 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const SEQ_W: f64 = 1080.0;
-const SEQ_H: f64 = 1920.0;
 const SEQ_FPS: f64 = 60.0;
+
+/// Picks cinema-safe canvas geometry from the primary hero asset's aspect ratio:
+/// - Scope (>= 2.15, e.g. 2.39:1) -> 1080x1080 (1:1, keeps 42% width like 5/8 reference Shorts)
+/// - Widescreen 16:9 (>= 1.25)    -> 1080x1350 (4:5, keeps 45% width vs 31.6% skinny 9:16 slit!)
+/// - Native vertical phone (<1.25)-> 1080x1920 (9:16)
+pub fn canvas_dims_for_probes(probes: &[VideoProbe]) -> (u32, u32) {
+    if let Some(p) = probes.first() {
+        if p.width > 16 && p.height > 16 {
+            let ar = p.width as f64 / p.height as f64;
+            if ar >= 2.15 {
+                return (1080, 1080);
+            }
+            if ar >= 1.25 {
+                return (1080, 1350);
+            }
+        }
+    }
+    (1080, 1920)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EditStyle {
@@ -64,12 +82,12 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         caption_style_label: "Borderless impact pop words + glow",
         swatch: ["#0d1620", "#274056", "#ff453a"],
         pre_shot_sec: 2.2,
-        post_shot_sec: 0.52,
-        drop_ratio: 0.52,
-        target_sec: 48.0,
-        pre: &["cut", "zoom_in", "dissolve"],
+        post_shot_sec: 0.56,
+        drop_ratio: 0.42,
+        target_sec: 42.0,
+        pre: &["cut"],
         drop: "flash",
-        post: &["punch", "zoom_blur", "flash", "zoom_in", "whip_left", "bloom_flash"],
+        post: &["cut", "cut", "punch", "cut", "zoom_blur", "cut"],
         ramps: true,
         phrase_bursts: true,
         legacy_preset: "movie_edit",
@@ -88,11 +106,11 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         swatch: ["#0a151b", "#c9854c", "#ffc478"],
         pre_shot_sec: 2.4,
         post_shot_sec: 0.62,
-        drop_ratio: 0.52,
-        target_sec: 48.0,
-        pre: &["cut", "dissolve", "bloom_flash"],
+        drop_ratio: 0.42,
+        target_sec: 42.0,
+        pre: &["cut"],
         drop: "flash",
-        post: &["flash", "zoom_blur", "punch", "bloom_flash", "zoom_in", "whip_right"],
+        post: &["cut", "cut", "punch", "cut", "bloom_flash", "cut"],
         ramps: true,
         phrase_bursts: true,
         legacy_preset: "movie_edit",
@@ -111,11 +129,11 @@ pub static EDIT_STYLES: &[EditStyle] = &[
         swatch: ["#050507", "#1e1f26", "#e62e2d"],
         pre_shot_sec: 2.4,
         post_shot_sec: 0.64,
-        drop_ratio: 0.54,
-        target_sec: 50.0,
-        pre: &["cut", "dip", "dissolve"],
+        drop_ratio: 0.44,
+        target_sec: 44.0,
+        pre: &["cut"],
         drop: "flash",
-        post: &["zoom_blur", "flash", "punch", "bloom_flash", "zoom_in"],
+        post: &["cut", "cut", "punch", "cut", "zoom_blur", "cut"],
         ramps: false,
         phrase_bursts: false,
         legacy_preset: "dark_psychology",
@@ -463,6 +481,9 @@ fn normalize_fps(fps: f64) -> f64 {
 }
 
 pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
+    let (canvas_w, canvas_h) = canvas_dims_for_probes(inp.probes);
+    let seq_w = canvas_w as f64;
+    let seq_h = canvas_h as f64;
     let style = inp.style;
     let offset = inp.music.as_ref().map(|m| m.offset_sec).unwrap_or(0.0);
     let song_room = inp
@@ -505,7 +526,8 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
         && inp.story_beats.len() == 1
         && inp.story_beats[0].duration_sec >= 8.0
     {
-        Some((inp.story_beats[0].duration_sec + 0.35).clamp(8.0, (total - 8.0).max(8.0)))
+        // Give +0.60s tail room so the final spoken syllable NEVER clips before the drop beat
+        Some((inp.story_beats[0].duration_sec + 0.60).clamp(8.5, (total - 8.0).max(8.5)))
     } else {
         None
     };
@@ -625,29 +647,12 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     let mut story_windows: Vec<StoryWindowSpec> = Vec::new();
 
     if let Some(b0) = chosen_beats.first().copied() {
-        // Keep Act 1 (0..drop) spaced every ~3.2s..4.0s cleanly as invisible "cut" segments
-        // so per-clip face tracking re-centers on each camera angle while audio runs unbroken 1.0x
-        let pre_cuts: Vec<f64> = bounds
-            .iter()
-            .copied()
-            .filter(|t| *t > 0.05 && *t < drop - 0.05)
-            .collect();
-        let max_pre_splits = ((drop / 3.4).floor() as usize).clamp(1, 9);
-        let mut keep_pre: Vec<f64> = Vec::new();
-        if pre_cuts.len() > max_pre_splits {
-            for k in 1..=max_pre_splits {
-                let idx = (k * pre_cuts.len()) / (max_pre_splits + 1);
-                keep_pre.push(pre_cuts[idx.min(pre_cuts.len() - 1)]);
-            }
-            bounds.retain(|t| {
-                *t <= 0.05
-                    || *t >= drop - 0.05
-                    || keep_pre.iter().any(|kp| (*t - *kp).abs() < 1e-4)
-            });
-        }
+        // Keep the entire pre-drop dialogue scene (0..drop) as ONE continuous V1 clip:
+        // `shot_tracker.py` detects every REAL internal TV camera cut inside it and hard-resets
+        // the virtual camera on the exact frame of each TV cut (no artificial mid-sentence splits!).
+        bounds.retain(|t| *t <= 0.05 || *t >= drop - 0.05);
         let b0_len = b0.duration_sec.min(drop).max(0.5);
-        // Tight lead so speech begins immediately and the mic-drop final word lands right on `drop`
-        let lead = if drop > b0_len + 0.4 { ((drop - b0_len) * 0.45).min(0.45) } else { 0.08 };
+        let lead = if drop > b0_len + 0.35 { ((drop - b0_len) * 0.40).min(0.35) } else { 0.06 };
         let src_in0 = (b0.start_sec - lead).clamp(0.0, (a0_dur - drop - 0.1).max(0.0));
         story_windows.push(StoryWindowSpec {
             tl_start: 0.0,
@@ -754,11 +759,17 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     } else {
         Vec::new()
     };
-    let hero = (0..cands.len()).max_by(|a, b| {
-        let sa = cands[*a].drama_score + if cands[*a].is_peak_action { 0.25 } else { 0.0 };
-        let sb = cands[*b].drama_score + if cands[*b].is_peak_action { 0.25 } else { 0.0 };
-        sa.total_cmp(&sb)
-    });
+    // Lock the Drop Hero Shot to `cands[0]` when hero_gate already placed the protagonist's
+    // largest crisp face close-up at index 0; otherwise pick highest drama + action candidate.
+    let hero = if !cands.is_empty() && cands[0].gate == "PASS_FACE" {
+        Some(0usize)
+    } else {
+        (0..cands.len()).max_by(|a, b| {
+            let sa = cands[*a].drama_score + if cands[*a].is_peak_action { 0.25 } else { 0.0 };
+            let sb = cands[*b].drama_score + if cands[*b].is_peak_action { 0.25 } else { 0.0 };
+            sa.total_cmp(&sb)
+        })
+    };
     let mut pre_pool: Vec<usize> = (0..cands.len()).filter(|i| Some(*i) != hero).collect();
     pre_pool.sort_by(|a, b| {
         let ka = cands[*a].motion_score - cands[*a].contrast_score * 0.3;
@@ -841,7 +852,7 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
             }
         };
         let asset = &assets[asset_idx.min(assets.len() - 1)];
-        let cover = (SEQ_W / asset.width as f64).max(SEQ_H / asset.height as f64) * 100.0;
+        let cover = (seq_w / asset.width as f64).max(seq_h / asset.height as f64) * 100.0;
         let ramp = !is_spoken_slot
             && style.ramps
             && d >= 0.85
@@ -1295,8 +1306,8 @@ pub fn plan_edit(inp: PlanInputs) -> TimelineIR {
     TimelineIR {
         id: uuid::Uuid::new_v4().to_string(),
         name: inp.name,
-        width: SEQ_W as u32,
-        height: SEQ_H as u32,
+        width: canvas_w,
+        height: canvas_h,
         fps: SEQ_FPS,
         ntsc: false,
         sample_rate: 48_000,
@@ -1345,6 +1356,7 @@ mod tests {
             framing: "letterbox_16x9".into(),
             is_peak_action: false,
             has_flash: false,
+            ..Default::default()
         }
     }
 

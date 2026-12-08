@@ -23,7 +23,7 @@ const SEQ_WIDTH: u32 = 1080;
 const SEQ_HEIGHT: u32 = 1920;
 const SEQ_FPS: f64 = 60.0;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HeroCandidate {
     pub asset_index: usize,
     pub filename: String,
@@ -38,6 +38,18 @@ pub struct HeroCandidate {
     pub framing: String,
     pub is_peak_action: bool,
     pub has_flash: bool,
+    #[serde(default)]
+    pub face_h: f32,
+    #[serde(default)]
+    pub person_area: f32,
+    #[serde(default)]
+    pub subject_cx: f32,
+    #[serde(default)]
+    pub char_ids: Vec<u8>,
+    #[serde(default)]
+    pub slop_prob: f32,
+    #[serde(default)]
+    pub gate: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,7 +94,7 @@ struct StyleProfile {
 /// the top `max_candidates` highest-drama moments.
 pub async fn mine_hero_clips(probes: &[VideoProbe], max_candidates: usize) -> Result<ClipSheet> {
     let total_source_sec: f64 = probes.iter().map(|p| p.duration_sec.max(0.0)).sum();
-    let limit = max_candidates.clamp(1, 32);
+    let limit = max_candidates.clamp(1, 120);
 
     if probes.is_empty() {
         return Ok(ClipSheet {
@@ -190,6 +202,12 @@ async fn mine_single_probe(asset_index: usize, probe: &VideoProbe) -> Result<Vec
             framing: default_framing,
             is_peak_action: false,
             has_flash: false,
+            face_h: 0.0,
+            person_area: 0.0,
+            subject_cx: 0.5,
+            char_ids: Vec::new(),
+            slop_prob: 0.0,
+            gate: String::new(),
         }]);
     }
 
@@ -495,10 +513,6 @@ fn score_window(
     if has_flash {
         drama += 0.09;
     }
-    if avg_luma < 90.0 && contrast_score >= 0.35 {
-        // Rich dark cinematic lighting (heroes, neon/lantern glow, moody shadows)
-        drama += 0.06;
-    }
 
     let mid_f = ((start_f + end_f) / 2).min(metrics.len() - 1);
     let frame_bytes = w * h * 3;
@@ -537,6 +551,12 @@ fn score_window(
         framing,
         is_peak_action,
         has_flash,
+        face_h: 0.0,
+        person_area: 0.0,
+        subject_cx: 0.5,
+        char_ids: Vec::new(),
+        slop_prob: 0.0,
+        gate: String::new(),
     })
 }
 
@@ -1354,6 +1374,7 @@ fn build_candidate_pool(
                 },
                 is_peak_action: false,
                 has_flash: false,
+                ..Default::default()
             });
             t += step;
         }
@@ -1833,6 +1854,7 @@ mod tests {
                     framing: "full_16x9".to_string(),
                     is_peak_action: true,
                     has_flash: true,
+                    ..Default::default()
                 },
                 HeroCandidate {
                     asset_index: 0,
@@ -1848,6 +1870,7 @@ mod tests {
                     framing: "full_16x9".to_string(),
                     is_peak_action: false,
                     has_flash: false,
+                    ..Default::default()
                 },
                 HeroCandidate {
                     asset_index: 0,
@@ -1863,6 +1886,7 @@ mod tests {
                     framing: "full_16x9".to_string(),
                     is_peak_action: true,
                     has_flash: false,
+                    ..Default::default()
                 },
             ],
         }
@@ -1952,6 +1976,7 @@ mod tests {
                 framing: "full_16x9".to_string(),
                 is_peak_action: true,
                 has_flash: false,
+                ..Default::default()
             });
         }
         for &t in &[80.0, 160.0, 240.0] {
@@ -1969,6 +1994,7 @@ mod tests {
                 framing: "full_16x9".to_string(),
                 is_peak_action: false,
                 has_flash: false,
+                ..Default::default()
             });
         }
 

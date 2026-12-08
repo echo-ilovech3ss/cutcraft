@@ -415,7 +415,8 @@ FONT_DIRS = [
 FONT_CHOICES = {
     "impact": ["Montserrat-BlackItalic.ttf", "impact.ttf", "Impact.ttf", "seguibl.ttf", "DejaVuSans-Bold.ttf"],
     "bold": ["Montserrat-ExtraBoldItalic.ttf", "Montserrat-ExtraBold.ttf", "seguibl.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"],
-    "viral_ae": ["Montserrat-ExtraBoldItalic.ttf", "Montserrat-BlackItalic.ttf", "arialbi.ttf", "GOTHICBI.TTF", "segoeuiz.ttf", "arialbd.ttf"],
+    "viral_ae": ["Montserrat-ExtraBold.ttf", "Montserrat-Bold.ttf", "Montserrat-ExtraBoldItalic.ttf", "arialbd.ttf"],
+    "viral_serif": ["georgiab.ttf", "Georgia Bold.ttf", "Montserrat-ExtraBoldItalic.ttf"],
     "serif": ["georgiab.ttf", "Georgia Bold.ttf", "DejaVuSerif-Bold.ttf"],
     "white_red": ["Montserrat-ExtraBoldItalic.ttf", "georgiab.ttf", "Georgia Bold.ttf", "DejaVuSerif-Bold.ttf"],
     "clean": ["Montserrat-ExtraBold.ttf", "Montserrat-Bold.ttf", "segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"],
@@ -457,41 +458,66 @@ def _viral_word_glow_rgb(raw_word: str, fallback: Tuple[int, int, int]) -> Optio
     return None
 
 
+def _style_accent_rgb(look: Look) -> Tuple[int, int, int]:
+    """Single coherent protagonist/style neon palette per edit (never random per-word rainbow)."""
+    name = (look.name or "").lower()
+    if name in ("cinematic", "story", "smooth"):
+        return (92, 255, 122)   # crisp emerald glow (#5CFF7A)
+    if name in ("velocity", "hype", "horror"):
+        return (255, 59, 48)    # crisp crimson red (#FF3B30)
+    if name in ("dark_psych", "anime"):
+        return (127, 231, 255)  # cold Severance/cyber cyan (#7FE7FF)
+    return look.accent_rgb
+
+
+def _pick_line_keyword_idx(words: List[str]) -> int:
+    """Picks at most ONE impactful keyword per caption line (never rotating rainbow colors)."""
+    stop = {"THE", "AND", "THAT", "THIS", "WITH", "FROM", "YOUR", "HAVE", "BEEN", "WERE", "WHAT", "JUST", "INTO", "THEY", "THEM", "WILL", "ABOUT"}
+    best_i, best_sc = -1, -1.0
+    for i, wd in enumerate(words):
+        tok = "".join(ch for ch in wd.upper() if ch.isalpha())
+        if len(tok) < 2:
+            continue
+        sc = float(len(tok)) * 0.4
+        if tok in _NEON_RED_WORDS or tok in _NEON_GREEN_WORDS or tok in _NEON_CYAN_WORDS or tok in _NEON_GOLD_WORDS:
+            sc += 5.0
+        if tok in stop:
+            sc -= 4.0
+        if i == len(words) - 1:
+            sc += 1.2
+        if sc > best_sc:
+            best_sc, best_i = sc, i
+    return best_i
+
+
 def _render_neon_word_bgra(wd: str, font: ImageFont.ImageFont, size: int, glow_rgb: Optional[Tuple[int, int, int]]) -> np.ndarray:
-    """After-Effects Deep-Glow style transparent word sprite: soft depth shadow + dual-pass colored neon bloom + crisp core."""
+    """After-Effects Deep-Glow style transparent word sprite: soft 40% dark drop + dual-pass glow (sigma=12, sigma=3) + crisp core."""
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
-    pad = max(18, int(size * 0.42))
+    pad = max(20, int(size * 0.48))
     ww = int(math.ceil(tmp.textlength(wd, font=font))) + pad * 2
-    wh = int(size * 1.45) + pad * 2
+    wh = int(size * 1.48) + pad * 2
     sh = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
     gl_wide = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
     gl_tight = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
     core = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
 
-    tx = pad
-    ty = pad
-    # 1. Soft dark depth shadow (gives legibility on bright frames without ugly cartoon stroke boxes)
-    ImageDraw.Draw(sh).text((tx, ty + max(2, size // 18)), wd, font=font, fill=(0, 0, 0, 215))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=max(3, size // 13)))
+    tx, ty = pad, pad
+    ImageDraw.Draw(sh).text((tx, ty + 2), wd, font=font, fill=(0, 0, 0, 145))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=max(3, size // 14)))
 
-    # 2. Multi-pass AE Deep Glow halo
     if glow_rgb is not None:
         r, g, b = glow_rgb
-        ImageDraw.Draw(gl_wide).text((tx, ty), wd, font=font, fill=(r, g, b, 215))
-        gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(8, size // 5)))
-        ImageDraw.Draw(gl_tight).text((tx, ty), wd, font=font, fill=(min(255, r + 40), min(255, g + 40), min(255, b + 40), 230))
-        gl_tight = gl_tight.filter(ImageFilter.GaussianBlur(radius=max(3, size // 14)))
-        # Bright neon-tinted hot core (very luminous, like After Effects Deep Glow)
-        core_fill = (min(255, int(r * 0.52 + 135)), min(255, int(g * 0.52 + 135)), min(255, int(b * 0.52 + 135)), 255)
+        ImageDraw.Draw(gl_wide).text((tx, ty), wd, font=font, fill=(r, g, b, 170))
+        gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(10, int(size * 0.24))))
+        ImageDraw.Draw(gl_tight).text((tx, ty), wd, font=font, fill=(min(255, r + 35), min(255, g + 35), min(255, b + 35), 245))
+        gl_tight = gl_tight.filter(ImageFilter.GaussianBlur(radius=3))
+        core_fill = (min(255, int(r * 0.55 + 125)), min(255, int(g * 0.55 + 125)), min(255, int(b * 0.55 + 125)), 255)
     else:
-        ImageDraw.Draw(gl_wide).text((tx, ty), wd, font=font, fill=(215, 232, 255, 130))
-        gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(6, size // 7)))
-        ImageDraw.Draw(gl_tight).text((tx, ty), wd, font=font, fill=(255, 255, 255, 110))
-        gl_tight = gl_tight.filter(ImageFilter.GaussianBlur(radius=max(2, size // 20)))
+        ImageDraw.Draw(gl_wide).text((tx, ty), wd, font=font, fill=(225, 236, 255, 95))
+        gl_wide = gl_wide.filter(ImageFilter.GaussianBlur(radius=max(6, size // 8)))
         core_fill = (255, 255, 255, 255)
 
-    # 3. Crisp text core with subtle 1px anti-alias dark rim
-    ImageDraw.Draw(core).text((tx, ty), wd, font=font, fill=core_fill, stroke_width=max(1, size // 44), stroke_fill=(0, 0, 0, 185))
+    ImageDraw.Draw(core).text((tx, ty), wd, font=font, fill=core_fill, stroke_width=max(1, size // 48), stroke_fill=(0, 0, 0, 140))
 
     comp = Image.alpha_composite(sh, gl_wide)
     comp = Image.alpha_composite(comp, gl_tight)
@@ -527,15 +553,13 @@ def render_caption(text: str, w: int, look: Look, is_hook: bool = False, glow_pi
                   else (0.064 if glow_pill
                         else (0.052 if kind == "bold" and look.caption_pos == "top_bar" else 0.054)))
         )
-    size = int(w * base_scale)
+    size = int(w * 0.056) if spoken_mode else int(w * base_scale)
     font = load_font("viral_ae" if spoken_mode else kind, size)
     max_w = int(w * 0.84)
     tmp = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
     words = disp.split()
     if spoken_mode and len(words) == 1:
-        kw_rgb = _viral_word_glow_rgb(words[0], look.accent_rgb) or (
-            look.accent_rgb if (0.299 * look.accent_rgb[0] + 0.587 * look.accent_rgb[1] + 0.114 * look.accent_rgb[2]) >= 120 else (255, 206, 72)
-        )
+        kw_rgb = _style_accent_rgb(look)
         big_font = load_font("viral_ae", int(w * 0.064))
         return _render_neon_word_bgra(words[0], big_font, int(w * 0.064), kw_rgb)
     lines: List[str] = []
@@ -612,7 +636,7 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
     kind = look.caption
     upper = True if spoken_mode else (kind in ("impact", "bold") or (kind == "white_red" and is_hook))
     disp = text.upper() if upper else text
-    base_scale = 0.052 if spoken_mode else (0.050 if kind in ("bold", "clean") else (0.052 if kind == "white_red" else 0.050))
+    base_scale = 0.056 if spoken_mode else (0.050 if kind in ("bold", "clean") else (0.052 if kind == "white_red" else 0.050))
     size = int(w * base_scale)
     font = load_font("viral_ae" if spoken_mode else kind, size)
     max_w = int(w * 0.82)
@@ -649,17 +673,16 @@ def build_word_pop_cue(text: str, c_st: float, c_en: float, w: int, cy: int, loo
     sprites: List[WordSprite] = []
     n_total = len(flat_words)
     wi = 0
+    style_glow = _style_accent_rgb(look)
     for li, ln in enumerate(lines):
         line_str = " ".join(ln)
         lw = tmp.textlength(line_str, font=font)
         x_cursor = (w - lw) / 2.0
         y_top = 6 + pad_y + li * line_h
+        kw_idx = _pick_line_keyword_idx(ln) if spoken_mode else -1
         for j, wd in enumerate(ln):
             if spoken_mode:
-                kw_rgb = _viral_word_glow_rgb(wd, look.accent_rgb)
-                if kw_rgb is None and li == len(lines) - 1 and j == len(ln) - 1 and len(wd) >= 4:
-                    # Subtle colored glow on phrase-ending punch word if no keyword matched
-                    kw_rgb = look.accent_rgb if (0.299 * r_a + 0.587 * g_a + 0.114 * b_a) >= 120 else (255, 206, 72)
+                kw_rgb = style_glow if j == kw_idx else None
                 bgra = _render_neon_word_bgra(wd, font, size, kw_rgb)
             else:
                 ww = int(math.ceil(tmp.textlength(wd, font=font))) + stroke * 4 + 8
@@ -834,33 +857,15 @@ def overlay_bgra(canvas: np.ndarray, layer: np.ndarray, cx: int, cy: int, opacit
 
 
 # =============================================================================
-# Reframing + streaming decode
+# Shot-aware dynamic reframing + streaming decode (YuNet + YOLOX virtual camera)
 # =============================================================================
 
-_FACE = None
-_PROFILE_FACE = None
-
-
-def _face_detector():
-    global _FACE
-    if _FACE is None:
-        try:
-            path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
-            _FACE = cv2.CascadeClassifier(path)
-        except Exception:
-            _FACE = False
-    return _FACE
-
-
-def _profile_detector():
-    global _PROFILE_FACE
-    if _PROFILE_FACE is None:
-        try:
-            path = os.path.join(cv2.data.haarcascades, "haarcascade_profileface.xml")
-            _PROFILE_FACE = cv2.CascadeClassifier(path)
-        except Exception:
-            _PROFILE_FACE = False
-    return _PROFILE_FACE
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from shot_tracker import sample_reframe as _sample_reframe, track_clip_window as _track_clip_window  # type: ignore
+except Exception:
+    _track_clip_window = None
+    _sample_reframe = None
 
 
 _ACTIVE_CACHE: Dict[str, Tuple[int, int, int, int]] = {}
@@ -924,74 +929,16 @@ def asset_active_area(path: str, dur: float, sw: int, sh: int) -> Tuple[int, int
     return rect
 
 
-def analyze_reframe_center(path: str, start: float, dur: float, src_w: int, src_h: int,
-                           active: Tuple[int, int, int, int]) -> float:
-    """Return a horizontal crop center in [0,1] of the active area (faces > saliency > center)."""
-    try:
-        ax, ay, aw_, ah_ = active
-        aw = 480
-        ah = max(2, int(round(aw * ah_ / max(1, aw_))) & ~1)
-        cmd = [
-            "ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-i", path,
-            "-t", f"{max(0.3, dur):.3f}",
-            "-vf", f"crop={aw_}:{ah_}:{ax}:{ay},fps={min(4.0, 8.0 / max(0.4, dur)):.3f},scale={aw}:{ah}",
-            "-frames:v", "8", "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
-        ]
-        raw = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout
-        fsz = aw * ah * 3
-        n = len(raw) // fsz
-        if n == 0:
-            return 0.5
-        frames = [np.frombuffer(raw[i * fsz:(i + 1) * fsz], np.uint8).reshape(ah, aw, 3) for i in range(n)]
-        det = _face_detector()
-        pdet = _profile_detector()
-        centers: List[Tuple[float, float]] = []
-        for f in frames:
-            g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
-            if det:
-                faces = det.detectMultiScale(g, scaleFactor=1.12, minNeighbors=4, minSize=(ah // 11, ah // 11))
-                for (x, y, fw, fh) in faces:
-                    centers.append(((x + fw / 2.0) / aw, float(fw * fh) * 1.4))
-            if pdet:
-                pfaces = pdet.detectMultiScale(g, scaleFactor=1.15, minNeighbors=4, minSize=(ah // 11, ah // 11))
-                for (x, y, fw, fh) in pfaces:
-                    centers.append(((x + fw / 2.0) / aw, float(fw * fh)))
-                # Also check mirrored profile (actor facing right)
-                g_flip = cv2.flip(g, 1)
-                pfaces_r = pdet.detectMultiScale(g_flip, scaleFactor=1.15, minNeighbors=4, minSize=(ah // 11, ah // 11))
-                for (x, y, fw, fh) in pfaces_r:
-                    cx_orig = (aw - (x + fw / 2.0)) / aw
-                    centers.append((cx_orig, float(fw * fh)))
-        if centers:
-            tot = sum(wt for _, wt in centers)
-            return clamp(sum(c * wt for c, wt in centers) / max(tot, 1e-6), 0.0, 1.0)
-        prof = np.zeros(aw, np.float32)
-        prev = None
-        for f in frames:
-            g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
-            gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
-            gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
-            prof += np.abs(gx).sum(0) + np.abs(gy).sum(0)
-            if prev is not None:
-                prof += 2.0 * np.abs(g.astype(np.float32) - prev).sum(0)
-            prev = g.astype(np.float32)
-        prof = cv2.GaussianBlur(prof.reshape(1, -1), (0, 0), sigmaX=aw / 12.0).ravel()
-        xs = np.linspace(0, 1, aw)
-        prof *= 0.65 + 0.35 * np.exp(-((xs - 0.5) ** 2) / 0.08)
-        return clamp(float(np.argmax(prof)) / aw, 0.0, 1.0)
-    except Exception:
-        return 0.5
-
-
 class ClipStream:
     """
-    Streams a clip's source window through ffmpeg into a bounded frame buffer at render
-    resolution, with the clip's grade LUT applied in the decode thread.
+    Streams a clip's FULL active picture at native aspect ratio through ffmpeg into a
+    bounded frame buffer, runs shot-cut-aware ML subject tracking (`shot_tracker.py`),
+    and lets `layer()` perform per-frame affine virtual camera reframing in a single pass.
     """
 
     def __init__(self, key: str, path: str, media_type: str, src_start: float, src_end: float,
                  src_fps: float, src_w: int, src_h: int, out_w: int, out_h: int, look: Look,
-                 max_ahead: int = 40, asset_dur: float = 0.0) -> None:
+                 max_ahead: int = 36, asset_dur: float = 0.0, cache_dir: Optional[str] = None) -> None:
         self.key = key
         self.path = path
         self.media_type = media_type
@@ -1004,7 +951,11 @@ class ClipStream:
         self.h = out_h
         self.look = look
         self.asset_dur = asset_dur
+        self.cache_dir = cache_dir
         self.active: Optional[Tuple[int, int, int, int]] = None
+        self.dec_w: int = out_w
+        self.dec_h: int = out_h
+        self.track: Dict[str, Any] = {}
         self.max_ahead = max_ahead
         self.frames: Dict[int, np.ndarray] = {}
         self.cond = threading.Condition()
@@ -1025,97 +976,57 @@ class ClipStream:
         self.active = asset_active_area(self.path, self.asset_dur, sw, sh)
         ax, ay, aw, ah = self.active
         pre = f"crop={aw}:{ah}:{ax}:{ay}," if (aw, ah) != (sw, sh) else ""
-        src_ar = aw / ah
-        dst_ar = W / H
-        if self.look.framing == "blur_fit" and src_ar > dst_ar * 1.15:
-            return f"{pre}scale={W}:{self._fit_h()}:flags=bicubic"
-        if self.look.framing == "cinema_bars":
-            target_h = max(2, int(round(H * (1.0 - 2.0 * max(0.14, self.look.letterbox)))) & ~1)
-            box_ar = W / target_h
-            if src_ar > box_ar:
-                cw = int(round(ah * box_ar)) & ~1
-                cx = analyze_reframe_center(self.path, self.src_start, self.src_end - self.src_start, sw, sh, self.active)
-                x = ax + (int(round(clamp(cx * aw - cw / 2.0, 0, aw - cw))) & ~1)
-                return f"crop={cw}:{ah}:{x}:{ay},scale={W}:{target_h}:flags=bicubic"
-            ch = int(round(aw / box_ar)) & ~1
-            y = ay + (int(round((ah - ch) * 0.42)) & ~1)
-            return f"crop={aw}:{ch}:{ax}:{y},scale={W}:{target_h}:flags=bicubic"
-        if self.look.framing == "dark_box":
-            bw = int(W * 0.88) & ~1
-            bh = int(bw * 0.80) & ~1
-            box_ar = bw / bh
-            if src_ar > box_ar:
-                cw = int(round(ah * box_ar)) & ~1
-                cx = analyze_reframe_center(self.path, self.src_start, self.src_end - self.src_start, sw, sh, self.active)
-                x = ax + (int(round(clamp(cx * aw - cw / 2.0, 0, aw - cw))) & ~1)
-                return f"crop={cw}:{ah}:{x}:{ay},scale={bw}:{bh}:flags=bicubic"
-            ch = int(round(aw / box_ar)) & ~1
-            y = ay + (int(round((ah - ch) * 0.42)) & ~1)
-            return f"crop={aw}:{ch}:{ax}:{y},scale={bw}:{bh}:flags=bicubic"
-        if abs(src_ar - dst_ar) < 0.02:
-            return f"{pre}scale={W}:{H}:flags=bicubic"
-        if src_ar > dst_ar:
-            cx = analyze_reframe_center(self.path, self.src_start, self.src_end - self.src_start, sw, sh, self.active)
-            cw = int(round(ah * dst_ar)) & ~1
-            x = ax + (int(round(clamp(cx * aw - cw / 2.0, 0, aw - cw))) & ~1)
-            return f"crop={cw}:{ah}:{x}:{ay},scale={W}:{H}:flags=bicubic"
-        ch = int(round(aw / dst_ar)) & ~1
-        y = ay + (int(round((ah - ch) * 0.42)) & ~1)  # portrait-ish: keep upper-middle (faces)
-        return f"crop={aw}:{ch}:{ax}:{y},scale={W}:{H}:flags=bicubic"
+        src_ar = aw / max(1, ah)
+        dst_ar = W / max(1, H)
 
-    def _fit_h(self) -> int:
-        aw, ah = (self.active[2], self.active[3]) if self.active else (self.src_w, self.src_h)
-        return max(2, int(round(self.w * ah / max(1, aw) / 2.0)) * 2)
+        # Compute shot-aware dynamic camera path (YuNet + YOLOX + internal TV cut reset)
+        if _track_clip_window is not None and self.media_type != "image" and os.path.isfile(self.path):
+            try:
+                self.track = _track_clip_window(self.path, self.active, self.src_start, self.src_end, dst_ar, cache_dir=self.cache_dir)
+            except Exception:
+                self.track = {}
+
+        # Decode full active picture at native aspect ratio so `layer()` pans/zooms per frame with zero static crop!
+        if src_ar >= dst_ar:
+            # Landscape/widescreen source: keep full width at canvas height (capped <= 2560w for speed)
+            dec_h = H
+            dec_w = int(round(dec_h * src_ar)) & ~1
+            if dec_w > 2400:
+                dec_w = 2400
+                dec_h = max(2, int(round(dec_w / src_ar)) & ~1)
+        else:
+            dec_w = W
+            dec_h = int(round(dec_w / max(0.1, src_ar))) & ~1
+            if dec_h > 2400:
+                dec_h = 2400
+                dec_w = max(2, int(round(dec_h * src_ar)) & ~1)
+        self.dec_w, self.dec_h = max(2, dec_w), max(2, dec_h)
+        return f"{pre}scale={self.dec_w}:{self.dec_h}:flags=bicubic"
 
     def _decode_dims(self) -> Tuple[int, int]:
-        if self.look.framing == "blur_fit":
-            aw_, ah_ = (self.active[2], self.active[3]) if self.active else (self.src_w, self.src_h)
-            if (aw_ / max(1, ah_)) > (self.w / self.h) * 1.15:
-                return self.w, self._fit_h()
-        if self.look.framing == "cinema_bars":
-            th = max(2, int(round(self.h * (1.0 - 2.0 * max(0.14, self.look.letterbox)))) & ~1)
-            return self.w, th
-        if self.look.framing == "dark_box":
-            bw = int(self.w * 0.88) & ~1
-            bh = int(bw * 0.80) & ~1
-            return bw, bh
-        return self.w, self.h
+        return self.dec_w, self.dec_h
 
     def _postprocess(self, f: np.ndarray) -> np.ndarray:
-        fh, fw = f.shape[:2]
-        if self.look.framing == "dark_box" and (fw != self.w or fh != self.h):
-            canvas = np.zeros((self.h, self.w, 3), dtype=np.uint8)
-            x0 = (self.w - fw) // 2
-            y0 = int(self.h * 0.48) - fh // 2
-            canvas[y0:y0 + fh, x0:x0 + fw] = f
-            f = canvas
-        elif self.look.framing == "cinema_bars" and fh != self.h:
-            canvas = np.zeros((self.h, self.w, 3), dtype=np.uint8)
-            y0 = (self.h - fh) // 2
-            canvas[y0:y0 + fh, :] = f
-            f = canvas
-        elif fh != self.h:  # blur-fit: letterboxed source on blurred self
-            bg = cv2.resize(f, (self.w // 8, self.h // 8), interpolation=cv2.INTER_AREA)
-            bg = cv2.GaussianBlur(bg, (0, 0), 6)
-            bg = cv2.resize(bg, (self.w, self.h), interpolation=cv2.INTER_LINEAR)
-            bg = cv2.convertScaleAbs(bg, alpha=0.55)
-            y0 = (self.h - fh) // 2
-            bg[y0:y0 + fh] = f
-            f = bg
         if self.lut is None:
             self.lut = self._clip_lut(f)
         graded = cv2.LUT(f, self.lut)
-        # Topaz-style micro-contrast clarity unsharp mask for crisp cinema portraits
-        blur = cv2.GaussianBlur(graded, (0, 0), 1.3)
-        return cv2.addWeighted(graded, 1.26, blur, -0.26, 0)
+        # Topaz-style micro-contrast clarity unsharp mask (sigma=1.2, amount=0.45)
+        blur = cv2.GaussianBlur(graded, (0, 0), 1.2)
+        return cv2.addWeighted(graded, 1.45, blur, -0.45, 0)
 
     def _clip_lut(self, f: np.ndarray) -> np.ndarray:
-        g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
-        mean = float(g.mean()) / 255.0
+        # Per-shot face/subject median-Y exposure normalization (Opus Section 4: +/-0.75 EV cap)
+        face_ys = [sh.get("face_y") for sh in (self.track.get("shots") or []) if sh.get("face_y")]
+        if face_ys:
+            mean = float(np.median(face_ys))
+        else:
+            g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+            mean = float(np.median(g)) / 255.0
         gain = 1.0
         if self.look.normalize > 0 and mean > 0.02:
-            gain = (self.look.target_luma / mean) ** (0.5 * self.look.normalize)
-            gain = clamp(gain, 0.72, 1.45)
+            target_y = 0.34 if mean < 0.22 else self.look.target_luma
+            gain = (target_y / mean) ** (0.55 * self.look.normalize)
+            gain = clamp(gain, 0.62, 1.65)
         return build_grade_lut(self.look, gain)
 
     def _run(self) -> None:
@@ -1530,6 +1441,7 @@ def render(spec_path: str, out_path: str) -> None:
         p.clip["_src_lo"] = lo
         p.clip["_src_hi"] = hi
 
+    reframe_cache_dir = os.path.join(os.path.dirname(os.path.abspath(spec_path)), "reframe_cache")
     use_flow = look.flow and quality != "draft"
     flow = FlowInterpolator(W, H, fine=(quality == "final")) if use_flow else None
 
@@ -1542,6 +1454,7 @@ def render(spec_path: str, out_path: str) -> None:
             src_start=float(p.clip["_src_lo"]), src_end=float(p.clip["_src_hi"]),
             src_fps=float(a.get("fps") or 30.0), src_w=int(a.get("width") or W), src_h=int(a.get("height") or H),
             out_w=W, out_h=H, look=look, asset_dur=float(a.get("duration_sec") or 0.0),
+            cache_dir=reframe_cache_dir,
         )
 
     def sample(p: ClipPlan, t: float) -> Tuple[np.ndarray, float]:
@@ -1555,10 +1468,12 @@ def render(spec_path: str, out_path: str) -> None:
         pos = max(0.0, pos)
         i0 = int(math.floor(pos))
         frac = pos - i0
-        if flow is not None and (st.fps < fps - 1 or abs(spd) < 0.95) and 0.12 < frac < 0.88:
+        is_dlg = "dialogue" in str(p.clip.get("label") or "").lower()
+        # Never run optical flow on dialogue shots (warps mouths); only on true speed-ramps when dims match
+        if flow is not None and not is_dlg and (p.ramp or abs(spd) < 0.90) and 0.12 < frac < 0.88:
             a = st.get(i0)
             b = st.get(i0 + 1)
-            if b is a:
+            if b is a or a.shape[:2] != (H, W) or b.shape[:2] != (H, W):
                 return a, spd
             return flow.interp(st.key, i0, a, b, frac), spd
         return st.get(int(round(pos))), spd
@@ -1590,7 +1505,7 @@ def render(spec_path: str, out_path: str) -> None:
             continue
         txt = str(cap.get("text") or "")
         if spoken_mode:
-            cy = int(H * 0.61)
+            cy = int(H * (0.58 if H > W else 0.60))
         elif look.caption_pos == "dark_box":
             cy = int(H * 0.145) if idx_cap == 0 else int(H * 0.80)
         elif look.caption_pos == "top_bar":
@@ -1710,7 +1625,7 @@ def render(spec_path: str, out_path: str) -> None:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
     cmd += ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     if has_audio:
-        cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+        cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2"]
     cmd.append(out_path)
     enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
@@ -1786,10 +1701,61 @@ def render(spec_path: str, out_path: str) -> None:
     def layer(p: ClipPlan, t: float, src: np.ndarray, extra_s: float = 1.0, extra_r: float = 0.0,
               extra_tx: float = 0.0, extra_ty: float = 0.0, g: Optional[Tuple[float, ...]] = None,
               border: int = cv2.BORDER_REFLECT101) -> np.ndarray:
-        s, r, tx, ty = camera(p, t)
+        """
+        Unified single-pass virtual-camera reframe + Ken Burns + beat motion warp:
+        maps full-width decoded `src` directly onto (W, H) centered on the tracked face/subject
+        from `shot_tracker.py` (or clean full-width `fit` letterbox on empty establishing shots).
+        """
+        sh, sw = src.shape[:2]
+        is_dlg = "dialogue" in str(p.clip.get("label") or "").lower()
+        s_t, _ = p.src_time(t)
+        cx_n, cy_n, z_t, mode = 0.5, 0.5, 1.0, "static"
+        if _sample_reframe is not None and p.stream is not None and p.stream.track:
+            cx_n, cy_n, z_t, mode, _ = _sample_reframe(p.stream.track, s_t)
+
+        # Establishing / no-subject shot: show full active width on dark blurred backdrop (NEVER zoom into a wall!)
+        if mode == "fit" and sw > sh * (W / max(1, H)) * 1.12:
+            fit_h = max(2, int(round(W * sh / max(1, sw))) & ~1)
+            fg = cv2.resize(src, (W, fit_h), interpolation=cv2.INTER_AREA)
+            bg = cv2.resize(src, (max(8, W // 12), max(8, H // 12)), interpolation=cv2.INTER_AREA)
+            bg = cv2.GaussianBlur(bg, (0, 0), 5)
+            bg = cv2.resize(bg, (W, H), interpolation=cv2.INTER_LINEAR)
+            bg = cv2.convertScaleAbs(bg, alpha=0.28)
+            y0 = max(0, (H - fit_h) // 2)
+            bg[y0:y0 + min(fit_h, H - y0), :] = fg[:min(fit_h, H - y0), :]
+            s, r, tx, ty = (1.0, 0.0, 0.0, 0.0) if is_dlg else camera(p, t)
+            gm = g if g is not None else global_motion(t)
+            M = affine(W, H, s * extra_s * gm[0], r + extra_r + gm[1], tx + extra_tx + gm[2], ty + extra_ty + gm[3])
+            return warp(bg, M, border)
+
+        if is_dlg:
+            # Subtle locked cinema feel during dialogue (no roll sway or zoom creep pushing faces off-edge)
+            s, r, tx, ty = 1.0, 0.0, 0.0, 0.0
+        else:
+            s, r, tx, ty = camera(p, t)
         gm = g if g is not None else global_motion(t)
-        M = affine(W, H, s * extra_s * gm[0], r + extra_r + gm[1], tx + extra_tx + gm[2], ty + extra_ty + gm[3])
-        return warp(src, M, border)
+        base_cover = max(W / max(1.0, float(sw)), H / max(1.0, float(sh)))
+        tot_s = base_cover * z_t * s * extra_s * gm[0]
+        tot_r = r + extra_r + gm[1]
+        tot_tx = tx + extra_tx + gm[2]
+        tot_ty = ty + extra_ty + gm[3]
+
+        # Clamp source focal point so the scaled frame covers the full output canvas with zero edge gaps
+        half_vis_w = (W * 0.5) / max(1e-4, tot_s)
+        half_vis_h = (H * 0.5) / max(1e-4, tot_s)
+        src_cx = clamp(cx_n * sw, min(sw * 0.5, half_vis_w), max(sw * 0.5, sw - half_vis_w))
+        src_cy = clamp(cy_n * sh, min(sh * 0.5, half_vis_h), max(sh * 0.5, sh - half_vis_h))
+
+        rad = math.radians(-tot_r)
+        ca = math.cos(rad) * tot_s
+        sa = math.sin(rad) * tot_s
+        ox = W * 0.5 + tot_tx
+        oy = H * 0.5 + tot_ty
+        M = np.array([
+            [ca, -sa, ox - (ca * src_cx - sa * src_cy)],
+            [sa,  ca, oy - (sa * src_cx + ca * src_cy)],
+        ], dtype=np.float32)
+        return cv2.warpAffine(src, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=border)
 
     # Precomputed grids for CapCut wave_ripple distortion transition
     grid_x, grid_y = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
@@ -2230,7 +2196,7 @@ def render(spec_path: str, out_path: str) -> None:
                         M = cv2.getRotationMatrix2D((lw2 * 0.5, lh2 * 0.5), ang, 1.0)
                         l2 = cv2.warpAffine(l2, M, (lw2, lh2), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
                     if spoken_mode:
-                        cy = int(H * 0.61)
+                        cy = int(H * (0.58 if H > W else 0.60))
                     elif look.caption_pos == "dark_box":
                         cy = int(H * 0.145) if (is_hook and top_title_lay is None) else int(H * 0.80)
                     elif look.caption_pos == "top_bar":

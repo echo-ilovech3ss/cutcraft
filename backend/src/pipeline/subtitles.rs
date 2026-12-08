@@ -682,15 +682,17 @@ pub fn detect_intro_and_credit_windows(lines: &[TimedLine], asset_dur: f64) -> V
         "hbo",
     ];
 
-    let early_cap = (asset_dur * 0.42).min(480.0);
+    // Catch opening credit sequences even after long cold opens (e.g. Daredevil S01E01 at ~12m!)
+    let early_cap = asset_dur;
     let mut prev_end = 0.0f64;
     for l in lines {
         let low = l.text.to_ascii_lowercase();
         if CREDIT_MARKERS.iter().any(|m| low.contains(m)) {
             windows.push(((l.start_sec - 2.0).max(0.0), (l.end_sec + 4.0).min(asset_dur)));
         }
-        // Long silent block in the first 42% of an episode = opening credits / title sequence
-        if l.start_sec <= early_cap && (l.start_sec - prev_end) >= 28.0 {
+        // Long silent block (>= 34s anywhere, or >= 28s in first 8 min) = opening credits / title sequence
+        let gap_thr = if l.start_sec <= 480.0 { 28.0 } else { 36.0 };
+        if l.start_sec <= early_cap && (l.start_sec - prev_end) >= gap_thr {
             let g_st = if prev_end <= 1.0 { 0.0 } else { prev_end + 1.5 };
             let g_en = (l.start_sec - 1.5).max(g_st + 1.0);
             if g_en > g_st + 4.0 {
@@ -717,14 +719,72 @@ pub fn detect_intro_and_credit_windows(lines: &[TimedLine], asset_dur: f64) -> V
     merged
 }
 
-/// Viral Scene-to-Drop selector (replicating high-retention film/TV Shorts):
-/// Picks ONE continuous, unbroken emotional or dramatic dialogue scene (12s..max_scene_sec)
-/// that starts cleanly on a full thought and culminates on a sharp mic-drop punchline,
-/// skipping studio intros, opening credits, and mundane filler chatter.
+/// Loads reference quote strings for a given show from `data/research/ref_fingerprints.json`
+/// so scene selection NEVER copies an existing reference Short's dialogue scene.
+pub fn load_excluded_ref_quotes(project_root: &Path, show_hint: &str) -> Vec<String> {
+    let fp_path = project_root.join("data").join("research").join("ref_fingerprints.json");
+    let Ok(raw) = std::fs::read_to_string(&fp_path) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let hint_l = show_hint.to_ascii_lowercase();
+    let mut quotes = Vec::new();
+    if let Some(arr) = val.get("references").and_then(|v| v.as_array()) {
+        for r in arr {
+            let r_show = r.get("show").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+            if !r_show.is_empty() && !hint_l.is_empty() && (hint_l.contains(&r_show) || r_show.contains(&hint_l)) {
+                if let Some(qs) = r.get("quotes").and_then(|v| v.as_array()) {
+                    for q in qs {
+                        if let Some(s) = q.as_str() {
+                            quotes.push(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    quotes
+}
+
+pub fn overlaps_excluded_quote(scene_text: &str, excluded_quotes: &[String]) -> bool {
+    if excluded_quotes.is_empty() {
+        return false;
+    }
+    let scene_toks: HashSet<String> = scene_text
+        .split(|c: char| !c.is_alphabetic())
+        .map(|w| w.to_ascii_lowercase())
+        .filter(|w| w.len() >= 3)
+        .collect();
+    if scene_toks.is_empty() {
+        return false;
+    }
+    for q in excluded_quotes {
+        let q_toks: HashSet<String> = q
+            .split(|c: char| !c.is_alphabetic())
+            .map(|w| w.to_ascii_lowercase())
+            .filter(|w| w.len() >= 3)
+            .collect();
+        if q_toks.len() >= 2 {
+            let hits = q_toks.iter().filter(|t| scene_toks.contains(*t)).count();
+            if (hits as f64 / q_toks.len() as f64) >= 0.65 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Viral Scene-to-Drop selector: picks ONE original, continuous, punchy dialogue exchange
+/// (10s..max_scene_sec) using strictly neutral structural signals (short quotable turns,
+/// Q&A pacing, speaker alternation, crisp declarative/imperative punchline endings) while
+/// excluding studio intros, credits, mundane filler, AND any reference-Short quotes.
 pub fn extract_viral_scene_to_drop(
     lines: &[TimedLine],
     asset_dur: f64,
     max_scene_sec: f64,
+    excluded_quotes: &[String],
 ) -> Option<DialogueBeat> {
     if lines.is_empty() {
         return None;
@@ -740,15 +800,8 @@ pub fn extract_viral_scene_to_drop(
         .cloned()
         .collect();
     let scenes = build_dialogue_scenes(&safe_lines, asset_dur);
-    let hi_dur = max_scene_sec.clamp(16.0, 38.0);
+    let hi_dur = max_scene_sec.clamp(12.0, 24.0);
     let mut best: Option<DialogueBeat> = None;
-
-    const CLIMAX_WORDS: &[&str] = &[
-        "afraid", "fear", "nothing", "dead", "die", "kill", "hell", "ring", "never",
-        "remember", "truth", "alone", "love", "sorry", "fly", "ready", "gun", "guns",
-        "blood", "monster", "hero", "unknown", "who", "survive", "burn", "fight",
-        "matter", "mattered", "save", "end", "stop", "anymore", "devil", "god",
-    ];
 
     for sc in &scenes {
         let n = sc.lines.len();
@@ -759,57 +812,58 @@ pub fn extract_viral_scene_to_drop(
             }
             let st = first.start_sec;
             let mut combined = first.text.clone();
-            for j in i..(i + 14).min(n) {
+            let mut qa_turns = 0usize;
+            let mut short_punch_lines = 0usize;
+            for j in i..(i + 10).min(n) {
                 if j > i {
                     let prev = &sc.lines[j - 1];
                     let nxt = &sc.lines[j];
-                    if (nxt.start_sec - prev.end_sec) > 4.2 {
+                    if (nxt.start_sec - prev.end_sec) > 3.6 {
                         break;
+                    }
+                    if prev.text.contains('?') {
+                        qa_turns += 1;
                     }
                     combined.push(' ');
                     combined.push_str(&nxt.text);
                 }
+                let cur_wc = sc.lines[j].text.split_whitespace().count();
+                if (2..=9).contains(&cur_wc) {
+                    short_punch_lines += 1;
+                }
                 let en = sc.lines[j].end_sec;
                 let dur = en - st;
-                if dur < 11.0 {
+                if dur < 8.5 {
                     continue;
                 }
                 if dur > hi_dur {
                     break;
                 }
-                let last_txt = &sc.lines[j].text;
-                let end_ok = ends_complete_sentence(last_txt);
-                let last_low = last_txt.to_ascii_lowercase();
-                let comb_low = combined.to_ascii_lowercase();
-                let climax_hits = CLIMAX_WORDS
-                    .iter()
-                    .filter(|w| last_low.contains(*w))
-                    .count() as f64;
-                let scene_climax = CLIMAX_WORDS
-                    .iter()
-                    .filter(|w| comb_low.contains(*w))
-                    .count() as f64;
-                let turn_count = (j - i + 1) as f64;
-                // Sweet spot: 17s-28s unbroken scene ending on an iconic line
-                let len_bonus = if (17.0..=28.0).contains(&dur) {
-                    4.2
-                } else if (13.0..=33.0).contains(&dur) {
-                    2.4
-                } else {
-                    0.5
-                };
-                let mut sc_val = score_dialogue_text(&combined, 4.2, true)
-                    + len_bonus
-                    + (turn_count.min(8.0) * 0.55)
-                    + (climax_hits.min(3.0) * 2.6)
-                    + (scene_climax.min(6.0) * 1.1)
-                    + if end_ok { 2.8 } else { -3.5 }
-                    + if last_txt.contains('?') || last_txt.contains('!') { 1.4 } else { 0.0 }
-                    - mundane_penalty(&combined);
-                // Mild preference for clean opening/mid-episode dramatic setups over late random chatter
-                if st >= 18.0 && st <= 420.0 {
-                    sc_val += 0.9;
+                if overlaps_excluded_quote(&combined, excluded_quotes) {
+                    continue;
                 }
+                let last_txt = &sc.lines[j].text;
+                let last_wc = last_txt.split_whitespace().count();
+                let end_ok = ends_complete_sentence(last_txt);
+                let turn_count = (j - i + 1) as f64;
+                // Sweet spot: tight 11s-19s continuous exchange (Opus Section 3.5)
+                let len_bonus = if (11.0..=19.0).contains(&dur) {
+                    4.0
+                } else if (8.5..=22.0).contains(&dur) {
+                    2.2
+                } else {
+                    0.4
+                };
+                // Reward crisp short punchline endings (<= 8 words) and back-and-forth Q&A turns
+                let punch_end_bonus = if end_ok && (2..=8).contains(&last_wc) { 2.6 } else if end_ok { 1.2 } else { -3.5 };
+                let sc_val = score_dialogue_text(&combined, 4.0, true)
+                    + len_bonus
+                    + punch_end_bonus
+                    + (qa_turns.min(3) as f64 * 1.9)
+                    + (short_punch_lines.min(6) as f64 * 0.65)
+                    + (turn_count.min(7.0) * 0.50)
+                    + if last_txt.contains('?') || last_txt.contains('!') { 1.3 } else { 0.0 }
+                    - mundane_penalty(&combined);
                 let replace = best.as_ref().map(|b| sc_val > b.score).unwrap_or(true);
                 if replace {
                     best = Some(DialogueBeat {
@@ -1762,6 +1816,7 @@ in blackest night
                 framing: "full_16x9".to_string(),
                 is_peak_action: true,
                 has_flash: false,
+                ..Default::default()
             },
             HeroCandidate {
                 asset_index: 0,
@@ -1777,6 +1832,7 @@ in blackest night
                 framing: "full_16x9".to_string(),
                 is_peak_action: false,
                 has_flash: false,
+                ..Default::default()
             },
         ];
 
@@ -1864,6 +1920,7 @@ in blackest night
                 framing: "full_16x9".to_string(),
                 is_peak_action: false,
                 has_flash: false,
+                ..Default::default()
             })
             .collect();
 

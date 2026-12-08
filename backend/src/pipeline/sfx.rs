@@ -814,13 +814,74 @@ fn synth_horror_sting() -> Vec<(f32, f32)> {
 }
 
 /// Returns `(wav_path, bpm, drop_sec)` for the real music bed mapped to `style_id`.
-/// Prefers real harvested songs in `assets/beats/` with metadata in `assets/beats/catalog.json`.
+/// Prefers real songs in `assets/beats/catalog.json` and skips any track whose `seen_in_refs`
+/// matches `show_hint` so CutCraft never copies a reference Short's song+show pairing.
 pub fn ensure_beat_bed_for_style(project_root: &Path, style_id: &str) -> Option<(String, f64, f64)> {
+    ensure_beat_bed_for_style_and_show(project_root, style_id, "")
+}
+
+pub fn ensure_beat_bed_for_style_and_show(
+    project_root: &Path,
+    style_id: &str,
+    show_hint: &str,
+) -> Option<(String, f64, f64)> {
     let beats_dir = project_root.join("assets").join("beats");
     fs::create_dir_all(&beats_dir).ok()?;
+    let st_low = style_id.trim().to_ascii_lowercase();
+    let show_low = show_hint.trim().to_ascii_lowercase();
+
+    // First consult `catalog.json` `tracks` array with strict `seen_in_refs` originality filtering
+    let cat_path = beats_dir.join("catalog.json");
+    if let Ok(raw) = fs::read_to_string(&cat_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(tracks) = val.get("tracks").and_then(|v| v.as_array()) {
+                let is_ref_blocked = |t: &serde_json::Value| -> bool {
+                    if show_low.is_empty() {
+                        return false;
+                    }
+                    t.get("seen_in_refs")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter().any(|s| {
+                                let rs = s.as_str().unwrap_or("").to_ascii_lowercase();
+                                !rs.is_empty() && (show_low.contains(&rs) || rs.contains(&show_low))
+                            })
+                        })
+                        .unwrap_or(false)
+                };
+                // Pass 1: exact style match + NOT seen in reference Shorts for this show
+                // Pass 2: any non-reference-blocked track matching closest mood
+                for strict_style in [true, false] {
+                    for t in tracks {
+                        if is_ref_blocked(t) {
+                            continue;
+                        }
+                        let style_hit = t
+                            .get("styles")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| arr.iter().any(|s| s.as_str().unwrap_or("").eq_ignore_ascii_case(&st_low)))
+                            .unwrap_or(false);
+                        if strict_style && !style_hit {
+                            continue;
+                        }
+                        if let Some(fname) = t.get("file").and_then(|v| v.as_str()) {
+                            let p = beats_dir.join(fname);
+                            if let Ok(meta) = fs::metadata(&p) {
+                                if meta.is_file() && meta.len() > 44_100 {
+                                    let bpm = t.get("bpm").and_then(|v| v.as_f64()).filter(|&x| x > 40.0).unwrap_or(120.0);
+                                    let drop_sec = t.get("drop_sec").and_then(|v| v.as_f64()).filter(|&x| x > 0.5).unwrap_or(18.0);
+                                    return Some((p.to_string_lossy().to_string(), bpm, drop_sec));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     let (kind, default_bpm, default_drop_beats): (&str, f64, usize) =
-        match style_id.trim().to_ascii_lowercase().as_str() {
+        match st_low.as_str() {
             "velocity" | "story" | "meme" | "phonk" => ("phonk_velocity", 123.0, 8),
             "hype" | "sports" | "gym" => ("hype_phonk", 129.2, 9),
             "anime" | "amv" => ("anime_overdrive", 103.4, 7),
@@ -830,23 +891,8 @@ pub fn ensure_beat_bed_for_style(project_root: &Path, style_id: &str) -> Option<
             _ => ("cinema_epic", 143.6, 10),
         };
 
-    // Look up verified real-song BPM & drop timestamp from `assets/beats/catalog.json` when present.
-    let mut bpm = default_bpm;
-    let mut drop_sec = ((default_drop_beats as f64 * (60.0 / default_bpm)) * 1000.0).round() / 1000.0;
-    let cat_path = beats_dir.join("catalog.json");
-    if let Ok(raw) = fs::read_to_string(&cat_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(entry) = val.get(kind) {
-                if let Some(cbpm) = entry.get("bpm").and_then(|v| v.as_f64()).filter(|&x| x > 40.0) {
-                    bpm = cbpm;
-                }
-                if let Some(cdrop) = entry.get("drop_sec").and_then(|v| v.as_f64()).filter(|&x| x > 0.5) {
-                    drop_sec = cdrop;
-                }
-            }
-        }
-    }
-
+    let bpm = default_bpm;
+    let drop_sec = ((default_drop_beats as f64 * (60.0 / default_bpm)) * 1000.0).round() / 1000.0;
     let file_path = beats_dir.join(format!("{}.wav", kind));
     if let Ok(meta) = fs::metadata(&file_path) {
         if meta.is_file() && meta.len() > 44_100 {

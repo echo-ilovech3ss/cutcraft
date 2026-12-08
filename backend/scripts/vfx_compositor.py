@@ -1324,10 +1324,23 @@ def build_ffmpeg_audio_args(
                 f"{''.join(music_labels)}amix=inputs={len(music_labels)}:duration=longest:dropout_transition=0:normalize=0[mus_raw]"
             )
             mus_src = "[mus_raw]"
-        duck_expr = "+".join(f"between(t,{st:.3f},{en:.3f})" for (st, en) in dlg_windows) or "0"
+        # Smooth piecewise-linear ramped ducking (80ms attack / 250ms release — ZERO hard step click!)
+        # combined with responsive sidechain compression so music breathes naturally around speech
+        def _smooth_duck_term(st: float, en: float) -> str:
+            atk = 0.08
+            rel = 0.25
+            s0 = max(0.0, st - atk)
+            e1 = min(total_dur, en + rel)
+            return (
+                f"if(between(t,{s0:.3f},{st:.3f}),(t-{s0:.3f})/{atk:.3f},"
+                f"if(between(t,{st:.3f},{en:.3f}),1,"
+                f"if(between(t,{en:.3f},{e1:.3f}),({e1:.3f}-t)/{rel:.3f},0)))"
+            )
+        duck_sum = "+".join(_smooth_duck_term(st, en) for (st, en) in dlg_windows) or "0"
+        # Maps smooth envelope [0..1] -> gain [1.0 .. 0.22] (~ -13.2 dB under dialogue, smooth ramp into drop!)
         filter_parts.append(
             f"{mus_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
-            f"volume='if({duck_expr},0.28,1.0)':eval=frame[mus_pad]"
+            f"volume='1.0-0.78*min(1.0,{duck_sum})':eval=frame[mus_pad]"
         )
 
         if len(dlg_labels) == 1:
@@ -1340,9 +1353,9 @@ def build_ffmpeg_audio_args(
         filter_parts.append(
             f"{dlg_src}apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},asplit=2[dlg_sc][dlg_mix]"
         )
-        # Additional transient sidechain compression over already-notched music so words stay crisp
+        # Responsive sidechain compression over ramped bed
         filter_parts.append(
-            "[mus_pad][dlg_sc]sidechaincompress=threshold=0.015:ratio=6:attack=35:release=260:makeup=1.0[mus_ducked]"
+            "[mus_pad][dlg_sc]sidechaincompress=threshold=0.03:ratio=8:attack=60:release=350:makeup=1.0[mus_ducked]"
         )
         final_mix_inputs.extend(["[mus_ducked]", "[dlg_mix]"])
         final_mix_inputs.extend(sfx_labels)
@@ -1359,9 +1372,11 @@ def build_ffmpeg_audio_args(
         )
     else:
         joined = "".join(final_mix_inputs)
+        # Broadcast-grade -11 LUFS / <= -1.0 dBTP mastering (0.82 sample ceiling keeps AAC true-peak <= -1.0 dBTP)
         filter_parts.append(
             f"{joined}amix=inputs={len(final_mix_inputs)}:duration=longest:dropout_transition=0:normalize=0,"
-            f"volume=2.2dB,alimiter=limit=0.96:level=disabled,apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
+            f"loudnorm=I=-11:TP=-1.5:LRA=8,alimiter=limit=0.82:attack=2:release=40:level=disabled,"
+            f"apad=whole_dur={total_dur:.4f},atrim=start=0:end={total_dur:.4f},"
             f"afade=t=out:st={fade_st:.4f}:d={fade_dur:.4f}[aout]"
         )
 

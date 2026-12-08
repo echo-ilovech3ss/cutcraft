@@ -12,6 +12,7 @@
 /data/research/
 /data/threads/
 /assets/sfx/*.wav
+/backend/scripts/models/*.onnx
 __pycache__/
 *.pyc
 reel.mp4

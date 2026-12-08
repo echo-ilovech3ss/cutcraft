@@ -1594,13 +1594,13 @@ async fn run_universal_edit(
     let sheet = if real_videos.is_empty() {
         clip_miner::ClipSheet { total_source_sec: 0.0, source_count: 0, candidates: vec![] }
     } else {
-        let mut sh = clip_miner::mine_hero_clips(&real_videos, 36).await?;
-        // candidate asset indices refer to real_videos; remap into video_probes
+        // Over-generate 96 coarse candidates so `hero_gate.py` (YuNet + YOLOX + SFace + dHash)
+        // can strictly cull coolers, walls, doors, TV screens, and logos without running dry.
+        let mut sh = clip_miner::mine_hero_clips(&real_videos, 96).await?;
         for c in &mut sh.candidates {
             let path = &real_videos[c.asset_index].path;
             c.asset_index = video_probes.iter().position(|p| &p.path == path).unwrap_or(0);
         }
-        // Purge HBO/studio bumper logos and opening credit title sequences from hero montage pool
         let dur_primary = video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0);
         let excluded_windows = subtitles::detect_intro_and_credit_windows(&sub_lines, dur_primary);
         clip_miner::filter_excluded_windows(&mut sh, &excluded_windows);
@@ -1656,6 +1656,10 @@ async fn run_universal_edit(
     ctx.update_step("beats", StepStatus::Working, 40, Some("Analyzing music: BPM, beat grid, drop".into())).await;
     let music_mode = opt_str(req, "music_mode").unwrap_or("auto");
     let mut builtin_beat_info: Option<(f64, f64)> = None;
+    let show_hint = video_probes
+        .first()
+        .map(|p| p.filename.clone())
+        .unwrap_or_default();
     let bed = if music_probe.is_some() {
         music_probe.clone()
     } else if music_mode == "original" {
@@ -1664,7 +1668,7 @@ async fn run_universal_edit(
             .filter(|p| p.has_audio && p.duration_sec > 4.0)
             .max_by(|a, b| a.duration_sec.total_cmp(&b.duration_sec))
             .cloned()
-    } else if let Some((beat_path, beat_bpm, beat_drop)) = sfx::ensure_beat_bed_for_style(&ctx.project_root, style.id) {
+    } else if let Some((beat_path, beat_bpm, beat_drop)) = sfx::ensure_beat_bed_for_style_and_show(&ctx.project_root, style.id, &show_hint) {
         builtin_beat_info = Some((beat_bpm, beat_drop));
         downloader::probe_media(Path::new(&beat_path)).await.ok()
     } else {
@@ -1763,6 +1767,7 @@ async fn run_universal_edit(
             music_mode != "beat"
                 && (!sub_lines.is_empty() || video_probes.iter().any(|p| p.has_audio))
         });
+    let excluded_ref_quotes = subtitles::load_excluded_ref_quotes(&ctx.project_root, &show_hint);
     let mut story_beats: Vec<subtitles::DialogueBeat> = curated
         .as_ref()
         .map(|c| {
@@ -1773,7 +1778,7 @@ async fn run_universal_edit(
                     let max_en = if dur0 > 10.0 { dur0 - 1.2 } else { dur0 };
                     let en = if dur0 > 0.5 { sb.end_sec.min(max_en) } else { sb.end_sec };
                     let d = en - st;
-                    if d < 1.8 || d > 40.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
+                    if d < 1.8 || d > 26.0 || (dur0 > 10.0 && sb.end_sec > dur0 - 1.0) {
                         return None;
                     }
                     let txt = sub_lines
@@ -1782,6 +1787,9 @@ async fn run_universal_edit(
                         .map(|l| l.text.trim())
                         .collect::<Vec<_>>()
                         .join(" ");
+                    if subtitles::overlaps_excluded_quote(&txt, &excluded_ref_quotes) {
+                        return None;
+                    }
                     Some(subtitles::DialogueBeat {
                         start_sec: st,
                         end_sec: en,
@@ -1795,13 +1803,61 @@ async fn run_universal_edit(
         })
         .unwrap_or_default();
     if story_beats.is_empty() {
-        // Default to Viral Scene-to-Drop: 1 continuous emotional/dramatic scene ending on the beat drop
-        if let Some(viral_scene) = subtitles::extract_viral_scene_to_drop(&sub_lines, dur0, (target * 0.66).clamp(16.0, 34.0)) {
+        // Default to Original Viral Scene-to-Drop: 1 tight 11-19s scene NEVER matching reference quotes
+        if let Some(viral_scene) = subtitles::extract_viral_scene_to_drop(
+            &sub_lines,
+            dur0,
+            (target * 0.46).clamp(13.0, 20.0),
+            &excluded_ref_quotes,
+        ) {
             story_beats.push(viral_scene);
         } else {
             story_beats = subtitles::extract_story_beats(&sub_lines, dur0, 6);
         }
     }
+    // Run ML Hero-Shot Quality Gate (`hero_gate.py`: YuNet + YOLOX + SFace + dHash) so zero
+    // coolers, fridges, doors, TV news screens, or walls survive into the montage pool!
+    let mut gated_sheet = sheet.clone();
+    if !gated_sheet.candidates.is_empty() {
+        let gate_script = ctx.project_root.join("backend").join("scripts").join("hero_gate.py");
+        if gate_script.is_file() {
+            let in_p = job_dir.join("hero_gate_in.json");
+            let out_p = job_dir.join("hero_gate_out.json");
+            let payload = serde_json::json!({
+                "probes": &video_probes,
+                "candidates": &gated_sheet.candidates,
+            });
+            if tokio::fs::write(&in_p, serde_json::to_string(&payload).unwrap_or_default()).await.is_ok() {
+                let (ds, de) = story_beats
+                    .first()
+                    .map(|b| (b.start_sec, b.end_sec))
+                    .unwrap_or((-1.0, -1.0));
+                let gate_res = tokio::process::Command::new("python")
+                    .arg(&gate_script)
+                    .arg(&in_p)
+                    .arg(&out_p)
+                    .arg(format!("{:.3}", ds))
+                    .arg(format!("{:.3}", de))
+                    .output()
+                    .await;
+                if let Ok(out) = gate_res {
+                    if out.status.success() {
+                        if let Ok(raw_out) = tokio::fs::read_to_string(&out_p).await {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_out) {
+                                if let Ok(cands) = serde_json::from_value::<Vec<clip_miner::HeroCandidate>>(val["candidates"].clone()) {
+                                    if cands.len() >= 4 {
+                                        tracing::info!("hero_gate kept {}/{} character hero candidates", cands.len(), gated_sheet.candidates.len());
+                                        gated_sheet.candidates = cands;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let sheet = gated_sheet;
     let effective_drop_ratio = if dialogue_hook
         && story_beats.len() == 1
         && story_beats[0].duration_sec >= 8.0
@@ -1820,13 +1876,18 @@ async fn run_universal_edit(
     // Only render top header / bottom watermark if explicitly requested; default frames stay clean
     let top_title = opt_str(req, "top_title");
     let bottom_tag = opt_str(req, "bottom_tag");
+    let selected_for_plan = if curated.is_some() && sheet.candidates.first().map(|c| c.gate.as_str()) != Some("PASS_FACE") {
+        curated.as_ref().map(|c| c.selected_indices.as_slice())
+    } else {
+        None
+    };
     let mut timeline = edit_planner::plan_edit(edit_planner::PlanInputs {
         sheet: &sheet,
         probes: &video_probes,
         music: bed.as_ref().map(|b| edit_planner::MusicBed { probe: b, offset_sec: offset, drop_song_sec: drop_song }),
         analysis: &analysis,
         style,
-        selected: curated.as_ref().map(|c| c.selected_indices.as_slice()),
+        selected: selected_for_plan,
         target_sec: target,
         sfx: &sfx_bank,
         name: seq_name,
@@ -2021,7 +2082,13 @@ async fn run_universal_edit(
         "overlays": fx["overlays"].as_array().map(|a| a.len()).unwrap_or(0),
         "animation_level": fx["animation_level"],
         "duration_sec": timeline.duration_sec,
-        "resolution": if quality == "final" { "1080x1920" } else { "720x1280" },
+        "resolution": if quality == "final" {
+            format!("{}x{}", timeline.width, timeline.height)
+        } else {
+            let pw = 720u32;
+            let ph = ((720.0 * timeline.height as f64 / timeline.width.max(1) as f64).round() as u32) & !1;
+            format!("{}x{}", pw, ph)
+        },
         "fps": 60,
         "director_used": curated.is_some(),
         "director_notes": curated.as_ref().and_then(|c| c.director_notes.clone()),
@@ -2052,7 +2119,15 @@ async fn run_universal_edit(
 
 /// Runs `scripts/seamless_engine.py`, streaming its PROGRESS lines into the render step.
 pub async fn render_seamless(ctx: &SkillRunContext, job_dir: &Path, timeline: &TimelineIR, quality: &str) -> Result<PathBuf> {
-    let (w, h) = if quality == "final" { (1080, 1920) } else { (720, 1280) };
+    let base_w = timeline.width.max(360);
+    let base_h = timeline.height.max(360);
+    let (w, h) = if quality == "final" {
+        (base_w, base_h)
+    } else {
+        let pw = 720u32;
+        let ph = ((720.0 * base_h as f64 / base_w as f64).round() as u32) & !1;
+        (pw, ph.max(360))
+    };
     let spec = serde_json::json!({
         "timeline": timeline,
         "fx": timeline.metadata.get("fx").cloned().unwrap_or_default(),
