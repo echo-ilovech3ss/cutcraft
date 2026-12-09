@@ -15,14 +15,24 @@ Small MoE models fail when asked to guess frame numbers or write raw Premiere XM
 
 ---
 
-## Built-in & Drop-In Skills (`skills/`)
-| Slash Command | What it does |
+## Skills (`skills/`)
+
+| Slash command | What it does |
 |---|---|
-| `/reel-recreate` | 7-step pipeline: `yt-dlp` download → Rust FFT beat detection → speech/VAD captions → RGB shot cuts → beat-snapped B-roll swap → Basic Motion keyframes → Premiere XML/UXP export |
-| `/smart-clean` | Strips dead air/silences via adaptive VAD + alternating `100%/107%` jump-cut punch-ins |
-| `/auto-captions` | Extracts word-level captions via Whisper API (or offline VAD fallback) → `.srt` + `.xml` |
-| `/match-cut` | Scores motion energy across attached clips and builds an escalating match-cut sequence |
-| `/craftee-flims` | Polyglot Python drop-in template showing how a Roblox 3D city animation skill compiles straight into Premiere Pro |
+| `/reference-edit` | Recreates the edit style of a reference video on your own footage and music. Needs a reference in the reference slot. Enforces the originality guard, takes the reference's length, and runs the seamless edit pipeline in the chosen style. Cut pacing and effect matching arrive with the Edit DNA work (see below). |
+| `/edit` | Seamless edit from your footage in any style. The Director picks the style from your words, or you pick one in the studio. |
+| `/reel-recreate` | 7-step pipeline: `yt-dlp` download, Rust FFT beat detection, speech VAD captions, RGB shot cuts, beat-snapped B-roll swap, Basic Motion keyframes, Premiere XML and UXP export. Uses your clips only. |
+| `/smart-clean` | Strips dead air with adaptive VAD and alternating `100%/107%` jump-cut punch-ins. |
+| `/auto-captions` | Word-level captions through the Whisper API, with an offline VAD fallback. Writes `.srt` and `.xml`. |
+| `/match-cut` | Scores motion energy across the attached clips and builds an escalating match-cut sequence. |
+| `/craftee-flims` | Polyglot Python template that shows how a Roblox 3D city animation skill compiles into Premiere Pro. |
+
+Behind the entry points there are two kinds of internal skills. They do not show up in the slash menu.
+
+- `skills/_director.md` is the director bible. It holds the house rules (mission, originality, taste, pacing, effects, text, sound, perception, interview). The Director, planner, curator and perception prompts load the sections they need.
+- Specialists are the steps of `/reference-edit`: `deconstruct`, `audio-id`, `brief`, `source-clips`, `cast-compile` and `verify`. Each has a Contract, a short `## Agent rules` section that goes into the prompt, and an honest implementation status.
+
+The old per-style skills (`edit-velocity`, `movie-edit`, `horror-edit` and so on) are gone. Their slash commands still work and map to a style.
 
 ### Plugging in your own laptop skills (zero code changes)
 1. Click **+ Link Skill Folder** in the CutCraft sidebar (or add the folder path to `extra_skill_dirs` in Settings).
@@ -51,21 +61,25 @@ For dev mode with Vite HMR:
 
 ---
 
-## Seamless Edits (any footage × any style)
+## Seamless edits (any footage, any style)
 
-Pick a style in the studio (or use a slash command) and CutCraft builds a finished, beat-synced 9:16 60fps short:
+Pick a style in the studio, or use a slash command, and CutCraft builds a finished, beat-synced 9:16 60fps short.
 
-| Style | Slash | Feel |
+Each style is one file in [`styles/`](styles/), named `<id>.dna.json`. The file holds the label, tagline, editorial notes, how the style is selected (aliases, legacy slash commands, keywords), the planner numbers and the audio plan. Files are embedded at build time, and a file on disk with the same id overrides the built-in one. To add a style, drop a new `.dna.json` file in `styles/`.
+
+| Style id | Slash commands | Feel |
 |---|---|---|
-| Velocity | `/velocity` | slow-mo ramps on the hit, whip blur, drop flash & shake |
-| Smooth transitions | `/smooth` | travel-reel zoom / spin / slide transitions on the beat |
-| Cinematic | `/cinematic` | slow build, light-leak dissolves, then hard hits |
-| Hype / Sports | `/hype` | every-beat punches, RGB-split glitches, strobes |
-| Aesthetic | `/aesthetic` | glow dissolves, halation, film grain, drifting shots |
-| AMV | `/amv` | impact frames, flash cuts, chroma hits |
-| Horror | (via `/edit` + style) | crushed blacks, dips, glitches, stings |
-| Meme / Brainrot | `/meme-edit` | zoom punches, shake, giant captions |
-| Story / POV | `/story-edit` | caption-led, phrase-length cuts, push-ins |
+| `velocity` | `/velocity` | slow-mo ramps on the hit, whip blur, drop flash and shake |
+| `smooth` | `/smooth` | travel-reel zoom, spin and slide transitions on the beat |
+| `cinematic` | `/cinematic`, `/movie-edit` | slow build, light-leak dissolves, then hard hits |
+| `hype` | `/hype` | every-beat punches, RGB-split glitches, strobes |
+| `aesthetic` | `/aesthetic` | glow dissolves, halation, film grain, drifting shots |
+| `anime` | `/amv` | impact frames, flash cuts, chroma hits |
+| `horror` | `/horror-edit` | crushed blacks, dips, glitches, stings |
+| `meme` | `/meme-edit` | zoom punches, shake, giant captions |
+| `story` | `/story-edit`, `/ai-pov-story` | caption-led, phrase-length cuts, push-ins |
+| `dark_psych` | `/dark-psych`, `/dark-psychology` | black canvas, red and white title, word-pop quotes |
+| `edit_velocity`, `edit_badass`, `edit_emotional`, `edit_flow` | `/edit-velocity`, `/edit-badass`, `/edit-emotional`, `/edit-flow` | character edit channels (see below) |
 
 **Why it feels seamless** (`backend/scripts/seamless_engine.py` + `backend/src/pipeline/edit_planner.rs`):
 - **Drop-anchored beat grid** — the song's real drop is found from its sub-bass/loudness envelope, the song window is chosen so the drop lands at the style's sweet spot, and cuts are counted outward *from the drop*, so the biggest hit always lands on a cut. Shot lengths adapt to tempo (1/2/4/8 beats).
@@ -80,7 +94,7 @@ Options (`ChatRunRequest.options`): `style`, `music_url`, `duration_sec`, `capti
 
 ## Edit-channel mode (character edits like the big anime/film/TV edit channels)
 
-`/edit-velocity`, `/edit-badass`, `/edit-emotional`, `/edit-flow` (styles `edit_*`). See [`docs/edit-channel-dna.md`](docs/edit-channel-dna.md).
+Styles `edit_velocity`, `edit_badass`, `edit_emotional` and `edit_flow` (slash commands `/edit-velocity`, `/edit-badass`, `/edit-emotional`, `/edit-flow`). See [`docs/edit-channel-dna.md`](docs/edit-channel-dna.md).
 
 1. **Show brief** (`show_brief.rs`): title and episode, Wikipedia synopsis (cached), cast from the subtitles, focus character, defining lines, no-dialogue action stretches.
 2. **Perception only** (`runtime::perceive_for_edit`): the Director watches a labelled proxy reel with audio (Gemini via `agy` / Gemini API video) and tags each shot's kind, intensity, focus character, and credits/text rejects, plus the hook line, climax and outro. The result is validated in Rust.
@@ -88,6 +102,34 @@ Options (`ChatRunRequest.options`): `style`, `music_url`, `duration_sec`, `capti
 4. **Render** (`beat_fx.py` inside `seamless_engine.py`): shake and zoom punches with motion blur, flashes, ink impact frames, RGB split, flicker, glow, film burn, letterbox, section grades, kinetic name title, optical-flow slow motion, and frame-blended blur at speed.
 
 Options: `focus_character`, `duration_sec`, `music_url`, `hook: false`, `perception: false`, `web_lookup: false`, `quality`.
+
+## Reference edits and the originality guard
+
+The reference slot in the Director panel takes a video link or an uploaded file. CutCraft downloads it, detects its cuts, measures motion and tempo, samples a keyframe strip, and shows a preview card with the shot count, cuts per second, median shot length, tempo and a bar per shot.
+
+The card is a coarse preview (`dna_version: "preview-0"`). It reads cut pacing and motion only. Effects, text style, grade and sound are not measured yet. They come with the Edit DNA deconstructor.
+
+What CutCraft takes from a reference is the editing craft. It never takes the reference footage, its audio (unless you choose it) or its creator's branding. This is enforced in code, not just in prompts.
+
+- Rust compiler (`pipeline/originality.rs`, `assembler.rs`). No clip from the reference can be placed on a video track. The old fallback that reused the reference when your footage ran out is removed. The compiler returns an error and asks for more footage.
+- Job runner (`skills/runner.rs`). Every ingest path (uploaded files, images, music, footage links, downloads), the caption and title text, and the final timeline pass through the guard.
+- Renderer (`scripts/originality_gate.py`). The seamless engine re-checks the spec it receives and refuses to render a violation.
+- What the guard matches. The same file path (including symlinks), identical file content (size, then sampled hash, then full hash on a tentative match), the same canonical media URL (YouTube, Instagram and TikTok ids), and the reference creator's handle, name or watermark text as a whole token in captions and titles.
+- Known limit. Matching is byte level. A re-encoded copy of the reference is not caught yet. A perceptual frame check is planned for the verification step.
+
+Reference audio is off by default. It is used only when the options set `allow_reference_audio`, and never on a video track.
+
+API:
+
+| Route | Purpose |
+|---|---|
+| `GET /api/references` | List references |
+| `POST /api/references` | Register a reference. Body `{ "url" or "path", "creator_handle"? }` |
+| `GET /api/references/{id}` | Status (`queued`, `downloading`, `analyzing`, `ready`, `failed`) and the preview |
+| `GET /api/references/{id}/strip` | Keyframe strip image (JPEG) |
+| `DELETE /api/references/{id}` | Remove a reference |
+
+Pass `reference_id` in a thread message or in the job `options` to use a reference.
 
 ## MovieBox as an edit source (built in)
 

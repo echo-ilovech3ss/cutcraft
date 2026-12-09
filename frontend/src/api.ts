@@ -3,9 +3,11 @@ import type {
   BridgeStatus,
   ChatRunRequest,
   ConnectionTestResult,
+  CreateReferenceRequest,
   JobState,
   ModelPreset,
   ProviderKind,
+  ReferenceRecord,
   SendToPremiereResponse,
   SkillManifest,
   EditStyle,
@@ -89,6 +91,22 @@ export const api = {
     });
     return res.files ?? [];
   },
+
+  listReferences: () => jsonFetch<ReferenceRecord[]>('/api/references'),
+  getReference: (id: string) =>
+    jsonFetch<ReferenceRecord>(`/api/references/${encodeURIComponent(id)}`),
+  createReference: (req: CreateReferenceRequest) =>
+    jsonFetch<ReferenceRecord>('/api/references', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  deleteReference: async (id: string): Promise<void> => {
+    const res = await fetch(`/api/references/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok && res.status !== 404) {
+      throw new Error((await res.text().catch(() => '')) || `Request failed (${res.status})`);
+    }
+  },
+  referenceStripUrl: (id: string) => `/api/references/${encodeURIComponent(id)}/strip`,
 
   listJobs: () => jsonFetch<JobState[]>('/api/jobs'),
   getJob: (id: string) => jsonFetch<JobState>(`/api/jobs/${encodeURIComponent(id)}`),

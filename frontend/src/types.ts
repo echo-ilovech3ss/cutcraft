@@ -136,6 +136,9 @@ export interface SkillManifest {
   tags: string[];
   source_dir: string;
   instructions_markdown: string;
+  /** "skill" (default), "conductor", "specialist" or "bible". */
+  role?: string;
+  specialists?: string[];
 }
 
 export interface WorkflowStep {
@@ -243,6 +246,7 @@ export interface DirectorThread {
   dialogue_hook?: boolean | null;
   bw_post_drop?: boolean | null;
   animation_level?: string | null;
+  reference_id?: string | null;
   active_job_id?: string | null;
   latest_blueprint?: EditBlueprint | null;
   messages: ThreadMessage[];
@@ -259,7 +263,60 @@ export interface ThreadMessageRequest {
   answers?: Record<string, string[]> | null;
   auto_build?: boolean;
   animation_level?: string | null;
+  /** Reference video whose edit style to recreate. An empty string clears it. */
+  reference_id?: string | null;
   model?: string | null;
+}
+
+export type ReferenceStatus = 'queued' | 'downloading' | 'analyzing' | 'ready' | 'failed';
+
+export interface PreviewShot {
+  start_sec: number;
+  end_sec: number;
+  motion: string;
+  /** Motion energy scaled to 0..1 across the reference. */
+  energy: number;
+}
+
+export interface DnaPreview {
+  dna_version: string;
+  duration_sec: number;
+  fps: number;
+  width: number;
+  height: number;
+  aspect: string;
+  shot_count: number;
+  cuts_per_sec: number;
+  mean_shot_sec: number;
+  median_shot_sec: number;
+  shortest_shot_sec: number;
+  longest_shot_sec: number;
+  shots: PreviewShot[];
+  letterboxed: boolean;
+  has_audio: boolean;
+  bpm?: number | null;
+  beat_count: number;
+}
+
+export interface ReferenceRecord {
+  id: string;
+  created_at: string;
+  status: ReferenceStatus;
+  stage_detail?: string | null;
+  source_url?: string | null;
+  path?: string | null;
+  title?: string | null;
+  creator_branding: string[];
+  probe?: VideoProbe | null;
+  preview?: DnaPreview | null;
+  strip_path?: string | null;
+  error?: string | null;
+}
+
+export interface CreateReferenceRequest {
+  url?: string | null;
+  path?: string | null;
+  creator_handle?: string | null;
 }
 
 export interface ThreadTurnResponse {

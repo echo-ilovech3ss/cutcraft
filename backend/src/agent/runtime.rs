@@ -1587,8 +1587,13 @@ pub async fn run_director_turn(
     // 2. Determine if media exists at all
     let has_media = !media.probes.is_empty() || !thread.media_urls.is_empty() || !req.media_urls.is_empty();
     if !has_media && req.answers.is_none() {
+        let reply = if thread.reference_id.is_some() || req.reference_id.as_deref().is_some_and(|r| !r.is_empty()) {
+            "Your reference is loaded. I will copy how it is cut and never use its footage, audio or branding. Now drop your own clips, paste a YouTube or Instagram link, or grab a scene from **MovieBox**."
+        } else {
+            "Drop a clip, paste a YouTube or Instagram link, or grab a scene from **MovieBox** first. Then tell me what vibe you want."
+        };
         return DirectorTurnOutcome::Ask {
-            reply: "Drop a clip, paste a YouTube/Instagram URL, or grab a scene from **MovieBox** first — then tell me what vibe you're going for.".to_string(),
+            reply: reply.to_string(),
             questions: vec![],
         };
     }

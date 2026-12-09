@@ -10,6 +10,7 @@
 /data/library/
 /data/exports/
 /data/research/
+/data/references/
 /data/threads/
 /assets/sfx/*.wav
 /backend/scripts/models/*.onnx

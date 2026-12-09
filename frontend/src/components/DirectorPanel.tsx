@@ -21,10 +21,12 @@ import {
 import { api, extractMediaUrls, formatTimecode } from '../api';
 import { FALLBACK_STYLES, StyleGallery } from './StyleGallery';
 import { BlueprintCard, DraftStylePreview, QuestionCardGroup } from './BlueprintCard';
+import { ReferenceSlot } from './ReferenceSlot';
 import type {
   DirectorThread,
   EditStyle,
   JobState,
+  ReferenceRecord,
   SelectedTimelineItem,
   SkillManifest,
   VideoProbe,
@@ -57,6 +59,12 @@ interface DirectorPanelProps {
   onCaptionsChange: (v: string) => void;
   renderingFinal: boolean;
   onRenderFinal: (jobId: string) => void;
+  reference: ReferenceRecord | null;
+  referenceRegistering: boolean;
+  referenceError: string | null;
+  onAttachReferenceUrl: (url: string) => void;
+  onAttachReferenceFile: (file: File) => void;
+  onRemoveReference: () => void;
 }
 
 function RichText({ text }: { text: string }) {
@@ -111,6 +119,12 @@ export function DirectorPanel({
   onCaptionsChange,
   renderingFinal,
   onRenderFinal,
+  reference,
+  referenceRegistering,
+  referenceError,
+  onAttachReferenceUrl,
+  onAttachReferenceFile,
+  onRemoveReference,
 }: DirectorPanelProps) {
   const [tab, setTab] = useState<'director' | 'inspector'>('director');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -138,8 +152,10 @@ export function DirectorPanel({
     slashQuery !== null
       ? skills.filter(
           (s) =>
-            s.slash_command.toLowerCase().includes(slashQuery) ||
-            s.name.toLowerCase().includes(slashQuery.slice(1))
+            s.role !== 'specialist' &&
+            s.role !== 'bible' &&
+            (s.slash_command.toLowerCase().includes(slashQuery) ||
+              s.name.toLowerCase().includes(slashQuery.slice(1)))
         )
       : [];
   const showSlashMenu = slashQuery !== null && filteredSkills.length > 0;
@@ -596,6 +612,18 @@ export function DirectorPanel({
                 ))}
               </div>
             )}
+
+            {/* Reference video slot */}
+            <div className="mb-2">
+              <ReferenceSlot
+                reference={reference}
+                registering={referenceRegistering}
+                error={referenceError}
+                onAttachUrl={onAttachReferenceUrl}
+                onAttachFile={onAttachReferenceFile}
+                onRemove={onRemoveReference}
+              />
+            </div>
 
             {/* Edit style chips */}
             <div className="mb-2">

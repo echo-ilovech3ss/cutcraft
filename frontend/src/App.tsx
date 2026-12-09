@@ -7,6 +7,7 @@ import type {
   EditStyle,
   JobState,
   LibraryItem,
+  ReferenceRecord,
   SelectedTimelineItem,
   SkillManifest,
   UsageBudget,
@@ -55,6 +56,9 @@ export default function App() {
   const [threads, setThreads] = useState<DirectorThread[]>([]);
   const [activeThread, setActiveThread] = useState<DirectorThread | null>(null);
   const [renderingFinal, setRenderingFinal] = useState<string | null>(null);
+  const [reference, setReference] = useState<ReferenceRecord | null>(null);
+  const [referenceRegistering, setReferenceRegistering] = useState(false);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
   const seenReady = useRef<Set<string> | null>(null);
 
   // Modals & UI actions
@@ -88,6 +92,29 @@ export default function App() {
       // ignore transient errors
     }
   }, []);
+
+  // Specialists are steps the conductor calls, and the bible is prompt knowledge. Neither is runnable.
+  const visibleSkills = skills.filter((s) => s.role !== 'specialist' && s.role !== 'bible');
+
+  // Poll the reference until analysis finishes or fails.
+  const referenceId = reference?.id ?? null;
+  const referenceStatus = reference?.status ?? null;
+  useEffect(() => {
+    if (!referenceId || referenceStatus === 'ready' || referenceStatus === 'failed') return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      api
+        .getReference(referenceId)
+        .then((rec) => {
+          if (!cancelled) setReference((cur) => (cur?.id === rec.id ? rec : cur));
+        })
+        .catch(() => undefined);
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [referenceId, referenceStatus]);
 
   // Initial load
   useEffect(() => {
@@ -298,16 +325,53 @@ export default function App() {
   };
 
   const handleQuickStart = (slash: string, template: string) => {
-    const matched = skills.find(
-      (s) =>
-        s.slash_command.toLowerCase() === slash.toLowerCase() ||
-        s.id.toLowerCase().includes(slash.slice(1).toLowerCase())
-    );
+    const matched =
+      visibleSkills.find((s) => s.slash_command.toLowerCase() === slash.toLowerCase()) ??
+      visibleSkills.find((s) => s.id.toLowerCase().includes(slash.slice(1).toLowerCase()));
     if (matched) setSelectedSkill(matched);
     setMessage(template);
   };
 
+  const registerReference = async (req: { url?: string; path?: string }) => {
+    setReferenceRegistering(true);
+    setReferenceError(null);
+    try {
+      setReference(await api.createReference(req));
+    } catch (err) {
+      setReferenceError(err instanceof Error ? err.message : 'Could not add the reference');
+    } finally {
+      setReferenceRegistering(false);
+    }
+  };
+
+  const handleAttachReferenceUrl = (url: string) => {
+    void registerReference({ url });
+  };
+
+  const handleAttachReferenceFile = async (file: File) => {
+    setReferenceRegistering(true);
+    setReferenceError(null);
+    try {
+      const [probe] = await api.uploadFiles([file]);
+      if (!probe) throw new Error('The upload returned no file');
+      setReference(await api.createReference({ path: probe.path }));
+    } catch (err) {
+      setReferenceError(err instanceof Error ? err.message : 'Could not add the reference');
+    } finally {
+      setReferenceRegistering(false);
+    }
+  };
+
+  const handleRemoveReference = () => {
+    const id = reference?.id;
+    setReference(null);
+    setReferenceError(null);
+    if (id) void api.deleteReference(id).catch(() => undefined);
+  };
+
   const handleNewThread = () => {
+    setReference(null);
+    setReferenceError(null);
     setActiveThread(null);
     setActiveJob(null);
     setSelectedItem(null);
@@ -317,6 +381,17 @@ export default function App() {
 
   const handleSelectThread = (th: DirectorThread) => {
     setActiveThread(th);
+    setReferenceError(null);
+    if (th.reference_id) {
+      if (reference?.id !== th.reference_id) {
+        api
+          .getReference(th.reference_id)
+          .then(setReference)
+          .catch(() => setReference(null));
+      }
+    } else {
+      setReference(null);
+    }
     if (th.selected_style) setSelectedStyle(th.selected_style);
     if (th.music_url) setMusicUrl(th.music_url);
     if (th.duration_sec) setDurationSec(th.duration_sec);
@@ -347,6 +422,19 @@ export default function App() {
       return;
     }
 
+    if (referenceRegistering || (reference && reference.status !== 'ready' && reference.status !== 'failed')) {
+      setRunError('The reference is still being analyzed. Send again when its card shows the shot preview.');
+      return;
+    }
+    if (reference?.status === 'failed') {
+      setRunError('The reference could not be analyzed. Remove it or add a different one.');
+      return;
+    }
+    if (selectedSkill?.builtin_pipeline === 'reference-edit' && !reference) {
+      setRunError('Add a reference video above before running /reference-edit.');
+      return;
+    }
+
     setSubmitting(true);
     setRunError(null);
     setSelectedItem(null);
@@ -360,6 +448,7 @@ export default function App() {
     const isUniversalOrChat =
       !selectedSkill ||
       selectedSkill.builtin_pipeline === 'edit' ||
+      selectedSkill.builtin_pipeline === 'reference-edit' ||
       (selectedSkill.builtin_pipeline?.startsWith('edit:') ?? false);
 
     if (!isUniversalOrChat && selectedSkill) {
@@ -369,6 +458,7 @@ export default function App() {
       if (musicUrl.trim()) options.music_url = musicUrl.trim();
       if (durationSec) options.duration_sec = durationSec;
       if (captionsText.trim()) options.captions = captionsText.trim();
+      if (reference?.status === 'ready') options.reference_id = reference.id;
       try {
         const created = await api.runJob({
           message: finalMessage,
@@ -412,6 +502,7 @@ export default function App() {
         captions_text: captionsText.trim() || null,
         answers: submitOpts?.answers ?? null,
         auto_build: Boolean(submitOpts?.autoBuild),
+        reference_id: reference?.id ?? '',
         model: config?.active_model_id ?? null,
       });
 
@@ -463,7 +554,7 @@ export default function App() {
       {/* Middle 3-Pane NLE Suite */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <Sidebar
-          skills={skills}
+          skills={visibleSkills}
           jobs={jobs}
           threads={threads}
           activeThreadId={activeThread?.id ?? null}
@@ -547,6 +638,12 @@ export default function App() {
           onCaptionsChange={setCaptionsText}
           renderingFinal={renderingFinal === activeJob?.id}
           onRenderFinal={handleRenderFinal}
+          reference={reference}
+          referenceRegistering={referenceRegistering}
+          referenceError={referenceError}
+          onAttachReferenceUrl={handleAttachReferenceUrl}
+          onAttachReferenceFile={(file) => void handleAttachReferenceFile(file)}
+          onRemoveReference={handleRemoveReference}
         />
       </div>
 
