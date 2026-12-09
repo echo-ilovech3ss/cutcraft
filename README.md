@@ -127,6 +127,11 @@ API:
 | `POST /api/references` | Register a reference. Body `{ "url" or "path", "creator_handle"? }` |
 | `GET /api/references/{id}` | Status (`queued`, `downloading`, `analyzing`, `ready`, `failed`) and the preview |
 | `GET /api/references/{id}/strip` | Keyframe strip image (JPEG) |
+| `GET /api/references/{id}/dna` | Edit DNA (`docs/edit-dna.schema.json`) |
+| `GET /api/references/{id}/grade.cube` | The reference grade as a 3D LUT |
+| `GET /api/references/{id}/audio` | The reference's music track, section, speed and sound effects |
+| `POST /api/references/{id}/brief` | One turn of the brief. Up to 3 questions in total. Body `{ message, answers, state, auto_build, local_files, music_url }` |
+| `POST /api/references/{id}/pool` | Clip pool for a locked brief: counts per source, license notes, shortfall. Body `{ brief, local_files }` |
 | `DELETE /api/references/{id}` | Remove a reference |
 
 Pass `reference_id` in a thread message or in the job `options` to use a reference.

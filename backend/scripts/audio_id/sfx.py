@@ -31,6 +31,7 @@ GRID_T = 24
 MIN_EVENT_SEC = 0.04
 MERGE_GAP_SEC = 0.15
 MATCH_MIN = 0.45
+MATCH_MIN_NO_TRACK = 0.7
 
 
 NB = N_MELS + 1   # the mel bands plus one sub-bass band, because mel filters below 80 Hz are narrower than an FFT bin
@@ -399,7 +400,9 @@ def analyze(reel: np.ndarray, library: List[LibItem], track: Optional[np.ndarray
 
     res = residual(reel, track, offset_sec, rate, pitch_semitones)
     ev = events_from(res)
-    recs = match_events(res, ev, library)
+    # Without a known track the residual still holds drum hits and other repeating sounds, so a match has to be
+    # a clear one.
+    recs = match_events(res, ev, library, min_score=MATCH_MIN if res.source == "track" else MATCH_MIN_NO_TRACK)
     by_id = {it.id: it for it in library}
     for i, rec in enumerate(recs):
         if rec["match"] and res.audio is not None:

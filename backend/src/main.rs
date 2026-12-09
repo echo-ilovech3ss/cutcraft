@@ -1,5 +1,7 @@
 mod agent;
 mod config;
+mod brief;
+mod cast;
 mod dna;
 mod exporters;
 mod library;
@@ -8,6 +10,7 @@ mod moviebox;
 mod pipeline;
 mod reference;
 mod skills;
+mod sourcing;
 mod threads;
 mod usage;
 
@@ -135,6 +138,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/references/{id}/dna", get(reference_dna))
         .route("/api/references/{id}/grade.cube", get(reference_cube))
         .route("/api/references/{id}/audio", get(reference_audio))
+        .route("/api/references/{id}/brief", post(reference_brief))
+        .route("/api/references/{id}/pool", post(reference_pool))
         .route("/api/threads", get(list_threads).post(create_thread))
         .route("/api/threads/{id}", get(get_thread).delete(delete_thread))
         .route("/api/threads/{id}/message", post(post_thread_message))
@@ -657,6 +662,127 @@ async fn reference_dna(
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Ok(resp)
+}
+
+#[derive(Deserialize)]
+struct BriefRequest {
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    answers: std::collections::BTreeMap<String, Vec<String>>,
+    /// What the client got back last turn. Empty on the first turn.
+    #[serde(default)]
+    state: brief::BriefState,
+    #[serde(default)]
+    auto_build: bool,
+    #[serde(default)]
+    local_files: Vec<String>,
+    #[serde(default)]
+    music_url: Option<String>,
+}
+
+/// Seconds of video, and the first audio file, among files the user attached.
+async fn attached_footage(files: &[String]) -> (f64, Option<String>) {
+    let mut seconds = 0.0;
+    let mut music: Option<String> = None;
+    for f in files {
+        let p = PathBuf::from(f);
+        if !p.is_file() {
+            continue;
+        }
+        if let Ok(pr) = pipeline::downloader::probe_media(&p).await {
+            if pr.width == 0 {
+                music.get_or_insert_with(|| f.clone());
+            } else if pr.duration_sec > 0.0 {
+                seconds += pr.duration_sec;
+            }
+        }
+    }
+    (seconds, music)
+}
+
+async fn brief_context(state: &AppState, rec: &reference::ReferenceRecord, req: &BriefRequest) -> brief::BriefContext {
+    let dna = rec
+        .dna_path
+        .as_ref()
+        .and_then(|p| dna::EditDna::load(Path::new(p)).ok())
+        .map(|d| brief::DnaFacts::from_dna(&d))
+        .unwrap_or_else(|| brief::DnaFacts {
+            duration_sec: rec.probe.as_ref().map(|p| p.duration_sec).unwrap_or(0.0),
+            has_audio: rec.probe.as_ref().map(|p| p.has_audio).unwrap_or(false),
+            ..Default::default()
+        });
+    let (attached_sec, music_file) = attached_footage(&req.local_files).await;
+    let library_sec: f64 = state
+        .library
+        .list()
+        .await
+        .iter()
+        .filter(|i| i.status == library::LibraryStatus::Ready && i.path.is_some())
+        .map(|i| i.probe.as_ref().map(|p| p.duration_sec).or(i.duration_sec).unwrap_or(0.0))
+        .sum();
+    brief::BriefContext {
+        dna,
+        user_footage_sec: attached_sec + library_sec,
+        user_music_path: music_file,
+        user_music_url: req.music_url.clone().filter(|u| !u.trim().is_empty()),
+        reference_track_found: rec.audio.as_ref().map(|a| a.matched),
+        brand_configured: brief::brand_path(&state.project_root).is_file(),
+        stock_available: brief::stock_available(),
+        moviebox_available: true,
+    }
+}
+
+/// One turn of the brief. The client keeps `state` between turns and sends it back with the answers.
+async fn reference_brief(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<BriefRequest>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let ctx = brief_context(&state, &rec, &req).await;
+    let (next, step) = brief::advance(&ctx, &req.state, &req.answers, &req.message, req.auto_build);
+    Ok(Json(serde_json::json!({ "state": next, "step": step })))
+}
+
+#[derive(Deserialize)]
+struct PoolRequest {
+    brief: brief::Brief,
+    #[serde(default)]
+    local_files: Vec<String>,
+}
+
+/// Gathers the clip pool for a locked brief and reports its size, sources, license notes and any shortfall.
+/// Clips from stock and MovieBox are listed but not downloaded here.
+async fn reference_pool(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<PoolRequest>,
+) -> Result<Json<sourcing::Pool>, StatusCode> {
+    let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let mut probes = Vec::new();
+    for f in &req.local_files {
+        let p = PathBuf::from(f);
+        if p.is_file() {
+            if let Ok(pr) = pipeline::downloader::probe_media(&p).await {
+                if pr.width > 0 {
+                    probes.push(pr);
+                }
+            }
+        }
+    }
+    let items = state.library.list().await;
+    let user = sourcing::user::UserLibrarySource::new().with_library(&items).with_probes(&probes);
+    let live = sourcing::moviebox::LiveMovieBox { client: state.moviebox.clone(), library: state.library.clone(), http: state.http.clone() };
+    let sourcer = sourcing::default_sourcer(user, Some(Box::new(live)));
+    let duration = rec.probe.as_ref().map(|p| p.duration_sec).unwrap_or(0.0);
+    let plan = sourcing::SourcingPlan {
+        chosen: req.brief.footage.extra_sources.clone(),
+        query: sourcing::SourceQuery { text: req.brief.footage.query.clone(), ..Default::default() },
+        needed_clips: brief::needed_clips(duration),
+    };
+    let guard = rec.guard(true);
+    Ok(Json(sourcer.gather(&plan, &guard).await))
 }
 
 /// The reference's music and sound effects: the track that matched, its section, and each effect with its

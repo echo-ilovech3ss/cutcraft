@@ -39,6 +39,8 @@ const FETCH_ATTEMPTS: usize = 3;
 const MIN_CANDIDATE_CONFIDENCE: f32 = 0.4;
 /// An effect that matched no library file is replaced by its closest library file only above this score.
 const MIN_CLOSEST_SCORE: f64 = 0.35;
+/// With no matching track the effect list can include drum hits, so only a clear library match is used.
+const LOW_CONFIDENCE_MIN_SCORE: f64 = 0.7;
 
 // -------------------------------------------------------------------------------------------------------
 // candidates
@@ -803,6 +805,9 @@ impl AudioPlan {
         let mut out = Vec::new();
         for ev in &sfx.events {
             if let Some(hit) = &ev.matched {
+                if sfx.confidence == "low" && hit.score < LOW_CONFIDENCE_MIN_SCORE {
+                    continue;
+                }
                 let Some(file) = hit.file.clone() else { continue };
                 out.push(EffectPlan {
                     t_sec: ev.file_t.unwrap_or(ev.t),
@@ -1086,7 +1091,9 @@ mod tests {
 
     #[test]
     fn low_confidence_effects_use_only_clear_library_matches() {
-        let events = vec![event(1.2, Some("whoosh_up"), None, vec![]), event(2.0, None, Some("/c/e.wav"), vec![("x", 0.9)])];
+        let mut weak = event(3.0, Some("punch_a"), None, vec![]);
+        weak.matched.as_mut().unwrap().score = 0.5;
+        let events = vec![event(1.2, Some("whoosh_up"), None, vec![]), event(2.0, None, Some("/c/e.wav"), vec![("x", 0.9)]), weak];
         let r = reference(false, false, events, "low");
         // the reel's own audio is the soundtrack here, so effects are skipped. Force the user-track path to see them.
         let req = AudioRequest { music: MusicRequest::Track { path: "/m.mp3".into(), title: None, start_sec: 0.0 }, effects: EffectsRequest::SameAsReference };

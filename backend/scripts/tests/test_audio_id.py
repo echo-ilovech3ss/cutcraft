@@ -175,6 +175,20 @@ def test_without_a_track_the_fallback_says_it_is_low_confidence(reel, library, t
     assert "note" in doc["sfx"]
 
 
+def test_without_a_track_a_match_is_clear_and_never_wrong(reel, library):
+    out = sfx.analyze(reel, library)
+    assert out["source"] == "rolling_median"
+    wrong = []
+    for e in out["events"]:
+        if not e["match"]:
+            continue
+        assert e["match"]["score"] >= sfx.MATCH_MIN_NO_TRACK
+        near = min(TRUTH, key=lambda t: abs(t[0] - e["t"]))
+        if abs(near[0] - e["t"]) > 0.2 or near[1] != e["match"]["id"]:
+            wrong.append((e["t"], e["match"]["id"]))
+    assert not wrong, wrong
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # library index and command line
 # ---------------------------------------------------------------------------------------------------------------

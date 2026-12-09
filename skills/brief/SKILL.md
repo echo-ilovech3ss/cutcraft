@@ -14,19 +14,24 @@ The interactive part of a reference edit. It collects only what code cannot know
 ## Contract
 
 - Input: Edit DNA, the user's attachments, earlier answers.
-- Output: an edit brief with the footage source, the music choice, the text content and any style notes.
-- Limit: 3 questions in total, each multiple choice, the recommended option first.
+- Output: an edit brief with the footage sources and subject, the text, the user's watermark and the music, plus a note for every default that was applied.
+- Limit: 3 questions in total across all turns, each multiple choice, the recommended option first.
 
 ## Agent rules
 
 - Follow the interview rules in the director bible.
-- Do not ask about aspect ratio, length or cut rhythm. The reference sets them.
+- Do not ask about aspect ratio, length, cut rhythm, effects or grade. The reference sets them.
+- Do not ask which soundtrack to use. The default is the reference's own track and effects. Ask about music only when the full track was not found, and then offer the reel's audio first or a link.
+- Ask about footage only when the user's own clips are shorter than 1.5 times the reference. Ask about the clip subject only when stock or MovieBox was chosen and the message names none.
+- Ask about text only when the reference has text and the user gave no words in quotation marks. A text-heavy reference (text on screen for half its length or more) recommends the user's own words, a light one recommends leaving text out.
+- Ask about a watermark only when the reference carries its creator's and the user has no `data/brand.json`.
 - Skip a question when the attachments or an earlier answer already settle it.
 - Write the reply in one or two plain sentences. No filler.
 - When the user says to just build it, build with the recommended options.
 
 ## Implementation
 
-- State machine in `run_director_turn` (`backend/src/agent/runtime.rs`) and `backend/src/threads.rs`.
-- UI: question cards in `frontend/src/components/BlueprintCard.tsx`.
-- Status: the director asks up to 3 multiple-choice questions today. Adapting them to the reference DNA is the brief phase.
+- `backend/src/brief/mod.rs`: `advance(context, state, answers, message, auto_build)` is a pure function. The client holds `BriefState` between turns. The questions use the existing `DirectorQuestion` shape, so the question cards in `frontend/src/components/BlueprintCard.tsx` render them.
+- Route: `POST /api/references/{id}/brief` with `{message, answers, state, auto_build, local_files, music_url}`. It returns `{state, step}` where `step.kind` is `ask`, `ready` or `blocked`.
+- "Just build it" (or `auto_build`) fills every open question with its recommended option.
+- Status: implemented and tested. The chat window that drives it arrives with the OpenCode chat phase. The older director turn (`run_director_turn`) still asks its own questions for non-reference edits.
