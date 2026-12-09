@@ -136,6 +136,20 @@ API:
 
 Pass `reference_id` in a thread message or in the job `options` to use a reference.
 
+### How a reference edit runs
+
+With a ready reference that has Edit DNA, a thread message goes through the brief instead of the open director turn. The brief asks at most three questions, only about what the reference cannot tell (footage source, the words for on-screen text, your own watermark, and music when the full track was not found). Saying "just build it" takes the recommended answer to each. When the brief is locked, the job runs these steps and reports each on the job card:
+
+1. Read your footage and cut it into casting windows.
+2. Cast one window into each shot slot of the reference.
+3. Build the soundtrack. The default is the reference's own track and sound effects.
+4. Compile the timeline from the DNA. No model writes timing or effect numbers.
+5. Render at preview size, measure the render with the same deconstructor, compare it to the reference, correct effect strengths and render again, up to three times. A final render at full size follows when requested.
+
+The reply says whether the render matches the reference and lists what was decided without asking. Details are in `docs/compile.md`, `docs/fidelity.md` and `docs/audio-id.md`. Chat models are set up as in `docs/chat-providers.md`, which covers OpenCode, DeepSeek, GPT-OSS and any OpenAI-compatible endpoint.
+
+Put your own watermark in `data/brand.json` (format in `docs/compile.md`). The edit draws it last, after every effect, and never copies the reference creator's mark.
+
 ## MovieBox as an edit source (built in)
 
 Click **MovieBox** in the Inbox (or **Browse MovieBox** on the start screen) to search the MovieBox catalogue without leaving CutCraft:

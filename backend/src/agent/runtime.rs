@@ -224,6 +224,9 @@ async fn call_llm_inner(
         ProviderKind::GeminiCli => {
             call_gemini_cli(preset, system_prompt, user_prompt, timeout_secs).await
         }
+        ProviderKind::OpencodeCli => {
+            call_opencode_cli(preset, system_prompt, user_prompt, timeout_secs).await
+        }
         ProviderKind::OpenaiCompatible => {
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(timeout_secs))
@@ -465,6 +468,137 @@ async fn call_claude_cli(
     };
 
     Ok(LlmCallOutput { text, usage })
+}
+
+// =========================================================================
+// OpenCode (`opencode run`): DeepSeek Flash, GPT-OSS or any model the user has set up
+// =========================================================================
+
+/// What the stream of `opencode run --format json` says. One JSON object per line.
+///
+/// Event shapes seen on a real run: `step_start`, and `retry` with `attempt` and `error.message`. The text and
+/// `step_finish` shapes follow OpenCode's documented stream (`part.text`, `part.tokens`, `part.cost`). The
+/// parser reads fields leniently and ignores events it does not know, so a new event type cannot break a call.
+#[derive(Default)]
+pub(crate) struct OpencodeStream {
+    parts: Vec<(String, String)>,
+    input: u64,
+    output: u64,
+    reasoning: u64,
+    cache_read: u64,
+    cache_write: u64,
+    cost: f64,
+}
+
+pub(crate) enum Feed {
+    Continue,
+    /// The provider is failing. Stop now instead of waiting for OpenCode's own retries, which run for minutes.
+    Fail(String),
+}
+
+/// OpenCode retries a failing provider with growing waits. Three attempts is enough to call it down.
+const OPENCODE_MAX_ATTEMPTS: u64 = 3;
+
+impl OpencodeStream {
+    pub(crate) fn feed(&mut self, line: &str) -> Feed {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+            return Feed::Continue;
+        };
+        let message = |e: &Value| -> String {
+            let m = e["data"]["message"].as_str().or_else(|| e["message"].as_str()).or_else(|| e["name"].as_str()).unwrap_or("unknown error");
+            match e["status"].as_u64() {
+                Some(s) => format!("{} (HTTP {})", truncate(m, 200), s),
+                None => truncate(m, 200),
+            }
+        };
+        match v["type"].as_str().unwrap_or("") {
+            "text" => {
+                let id = v["part"]["id"].as_str().unwrap_or("").to_string();
+                let text = v["part"]["text"].as_str().unwrap_or("").to_string();
+                match self.parts.iter_mut().find(|(i, _)| !id.is_empty() && *i == id) {
+                    Some(slot) => slot.1 = text,
+                    None => self.parts.push((id, text)),
+                }
+                Feed::Continue
+            }
+            "step_finish" => {
+                let t = &v["part"]["tokens"];
+                self.input += t["input"].as_u64().unwrap_or(0);
+                self.output += t["output"].as_u64().unwrap_or(0);
+                self.reasoning += t["reasoning"].as_u64().unwrap_or(0);
+                self.cache_read += t["cache"]["read"].as_u64().unwrap_or(0);
+                self.cache_write += t["cache"]["write"].as_u64().unwrap_or(0);
+                self.cost += v["part"]["cost"].as_f64().unwrap_or(0.0);
+                Feed::Continue
+            }
+            "error" => Feed::Fail(message(&v["error"])),
+            "retry" if v["attempt"].as_u64().unwrap_or(0) >= OPENCODE_MAX_ATTEMPTS => Feed::Fail(message(&v["error"])),
+            _ => Feed::Continue,
+        }
+    }
+
+    pub(crate) fn finish(self, model: &str) -> anyhow::Result<LlmCallOutput> {
+        let text: String = self.parts.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n").trim().to_string();
+        if text.is_empty() {
+            anyhow::bail!("opencode returned no text");
+        }
+        Ok(LlmCallOutput {
+            text,
+            usage: LlmUsageMetrics {
+                input_tokens: self.input + self.cache_read,
+                output_tokens: self.output,
+                thinking_tokens: self.reasoning,
+                cache_read_tokens: self.cache_read,
+                cache_write_tokens: self.cache_write,
+                cost_usd: self.cost,
+                resolved_model: Some(model.to_string()),
+            },
+        })
+    }
+}
+
+async fn call_opencode_cli(
+    preset: &ModelPreset,
+    system_prompt: &str,
+    user_prompt: &str,
+    timeout_secs: u64,
+) -> anyhow::Result<LlmCallOutput> {
+    use tokio::io::AsyncBufReadExt;
+    let model = preset.model_name.trim();
+    // OpenCode has no system prompt flag, so the instructions lead the message. The message must not start
+    // with a dash or OpenCode would read it as a flag.
+    let message = format!("Instructions:\n{system_prompt}\n\n---\n\n{user_prompt}");
+    // A scratch working directory keeps the model away from the project's files.
+    let cwd = std::env::temp_dir().join("cutcraft-opencode");
+    let _ = tokio::fs::create_dir_all(&cwd).await;
+
+    let mut cmd = Command::new("opencode");
+    scrub_t3_sandbox_env(&mut cmd);
+    cmd.args(["run", "--archived", "--format", "json"]);
+    if !model.is_empty() && model != "default" && model != "auto" {
+        cmd.arg("--model").arg(model);
+    }
+    cmd.arg(message).current_dir(&cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("cannot start opencode: {e}. Install it from opencode.ai and sign in."))?;
+    let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout from opencode"))?;
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    let mut stream = OpencodeStream::default();
+
+    let read = async {
+        while let Some(line) = lines.next_line().await? {
+            if let Feed::Fail(why) = stream.feed(&line) {
+                return Err(anyhow::anyhow!("opencode: {why}"));
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    let outcome = tokio::time::timeout(Duration::from_secs(timeout_secs), read).await;
+    let _ = child.start_kill();
+    match outcome {
+        Err(_) => anyhow::bail!("opencode timed out after {timeout_secs}s"),
+        Ok(Err(e)) => Err(e),
+        Ok(Ok(())) => stream.finish(if model.is_empty() { "default" } else { model }),
+    }
 }
 
 async fn call_gemini_cli(
@@ -957,6 +1091,18 @@ pub async fn discover_remote_models(
                 "gemini-4-hydrogen-low".into(),
             ])
         }
+        ProviderKind::OpencodeCli => {
+            let mut cmd = Command::new("opencode");
+            scrub_t3_sandbox_env(&mut cmd);
+            let out = tokio::time::timeout(Duration::from_secs(40), cmd.arg("models").stdin(Stdio::null()).output())
+                .await
+                .map_err(|_| anyhow::anyhow!("opencode models timed out"))?
+                .map_err(|e| anyhow::anyhow!("cannot start opencode: {e}"))?;
+            if !out.status.success() {
+                anyhow::bail!("opencode models failed: {}", truncate(String::from_utf8_lossy(&out.stderr).trim(), 160));
+            }
+            Ok(parse_opencode_models(&String::from_utf8_lossy(&out.stdout)))
+        }
         ProviderKind::ClaudeCli => Ok(vec![
             "default".into(),
             "opus".into(),
@@ -1028,6 +1174,15 @@ pub async fn discover_remote_models(
             Ok(ids)
         }
     }
+}
+
+/// `opencode models` prints one `provider/model` per line. Lines without a slash are noise.
+pub(crate) fn parse_opencode_models(out: &str) -> Vec<String> {
+    let mut ids: Vec<String> = out.lines().map(str::trim).filter(|l| l.contains('/') && !l.contains(' ')).map(String::from).collect();
+    ids.sort();
+    ids.dedup();
+    ids.truncate(500);
+    ids
 }
 
 /// Phase 1 planner: picks the skill + initial sequence plan before media execution.
@@ -2081,3 +2236,72 @@ fn fallback_director_turn(
     }
 }
 
+
+#[cfg(test)]
+mod opencode_tests {
+    use super::*;
+
+    /// Lines copied from a real `opencode run --format json` against a route that returned 503.
+    const STEP_START: &str = r#"{"type":"step_start","timestamp":1796830506756,"sessionID":"ses_x","part":{"id":"prt_1","sessionID":"ses_x","messageID":"msg_1","type":"step-start"}}"#;
+    fn retry(attempt: u64) -> String {
+        format!(
+            r#"{{"type":"retry","timestamp":1796830506758,"sessionID":"ses_x","messageID":"msg_1","attempt":{attempt},"nextRetryAt":1796830509058,"error":{{"type":"provider.internal","message":"no channel for model deepseek-v4-flash","status":503}}}}"#
+        )
+    }
+
+    fn feed_all(lines: &[String]) -> (OpencodeStream, Option<String>) {
+        let mut s = OpencodeStream::default();
+        for l in lines {
+            if let Feed::Fail(why) = s.feed(l) {
+                return (s, Some(why));
+            }
+        }
+        (s, None)
+    }
+
+    #[test]
+    fn a_provider_that_keeps_failing_is_stopped_at_the_third_attempt_with_its_message() {
+        let (_, fail) = feed_all(&[STEP_START.into(), retry(2)]);
+        assert!(fail.is_none(), "two attempts are still a retry");
+        let (_, fail) = feed_all(&[STEP_START.into(), retry(2), retry(3)]);
+        let why = fail.expect("stops at attempt 3");
+        assert!(why.contains("no channel for model") && why.contains("HTTP 503"), "{why}");
+    }
+
+    #[test]
+    fn the_reply_is_the_text_parts_and_the_usage_is_summed() {
+        let lines: Vec<String> = vec![
+            STEP_START.into(),
+            r#"{"type":"text","part":{"id":"prt_2","type":"text","text":"{\"ok\":"}}"#.into(),
+            r#"{"type":"text","part":{"id":"prt_2","type":"text","text":"{\"ok\": true}"}}"#.into(),
+            r#"{"type":"step_finish","part":{"type":"step-finish","cost":0.0021,"tokens":{"input":120,"output":14,"reasoning":30,"cache":{"read":40,"write":5}}}}"#.into(),
+        ];
+        let (s, fail) = feed_all(&lines);
+        assert!(fail.is_none());
+        let out = s.finish("provider/model").unwrap();
+        assert_eq!(out.text, "{\"ok\": true}", "a part that updates replaces its earlier text");
+        assert_eq!(out.usage.input_tokens, 160);
+        assert_eq!(out.usage.output_tokens, 14);
+        assert_eq!(out.usage.thinking_tokens, 30);
+        assert!((out.usage.cost_usd - 0.0021).abs() < 1e-9);
+        assert_eq!(out.usage.resolved_model.as_deref(), Some("provider/model"));
+    }
+
+    #[test]
+    fn an_error_event_fails_the_call_and_noise_is_ignored() {
+        let (_, fail) = feed_all(&["not json".into(), r#"{"type":"tool_use","part":{}}"#.into(), r#"{"type":"error","error":{"name":"APIError","data":{"message":"bad key"}}}"#.into()]);
+        assert_eq!(fail.as_deref(), Some("bad key"));
+    }
+
+    #[test]
+    fn a_stream_with_no_text_is_an_error_not_an_empty_reply() {
+        let (s, _) = feed_all(&[STEP_START.into()]);
+        assert!(s.finish("m").err().expect("an error").to_string().contains("no text"));
+    }
+
+    #[test]
+    fn model_ids_are_read_from_the_models_listing() {
+        let out = "agentrouter/deepseek-v4-flash\nollama/gpt-oss:20b\nsome warning text\n\nagentrouter/deepseek-v4-flash\n";
+        assert_eq!(parse_opencode_models(out), vec!["agentrouter/deepseek-v4-flash", "ollama/gpt-oss:20b"]);
+    }
+}

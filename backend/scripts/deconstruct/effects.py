@@ -187,6 +187,11 @@ def _fit_flash(obs: np.ndarray, fps: float) -> Tuple[float, float, float, float]
     return a, d, tau, 1.0 - res / tot
 
 
+# A screen hit decays in well under half a second. The fit is bounded at 0.8 s, so a result near the bound is a
+# slow exposure change in the footage (a sunset, a lamp), which the effect model must not claim.
+MAX_FLASH_SEC = 0.6
+
+
 def detect_flash(f: Features, shots: List[Tuple[int, int]], skip: np.ndarray) -> List[FxEvent]:
     hid = hidden_frames(f)
     out: List[FxEvent] = []
@@ -206,6 +211,8 @@ def detect_flash(f: Features, shots: List[Tuple[int, int]], skip: np.ndarray) ->
                 obs = np.array([v[i] if (s + i) < e else 0.0 for i in range(r0, min(len(v), r1 + 1 + 3))])
                 # full-white or full-black frames are exact, the rest come from the percentile estimate
                 alpha, dur, tau, r2 = _fit_flash(obs, fps)
+                if dur > MAX_FLASH_SEC:
+                    continue                            # a decay this slow is the picture changing, not a flash
                 out.append(FxEvent("flash", f0, {"color": color, "dur": dur, "alpha": alpha}, r2, False, {"peak": float(v[r0: r1 + 1].max()), "tau": tau}))
     return out
 

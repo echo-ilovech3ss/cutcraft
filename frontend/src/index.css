@@ -107,16 +107,13 @@
 }
 
 .cc-glow {
-  box-shadow: 0 0 0 1px rgba(240, 168, 28, 0.55), 0 0 28px -6px rgba(240, 168, 28, 0.45);
+  box-shadow: 0 0 0 1px rgba(240, 168, 28, 0.7);
 }
 
 .cc-hero-title {
   font-weight: 600;
-  letter-spacing: -0.035em;
-  background: linear-gradient(180deg, #ffffff 10%, #b9b6ae 120%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  letter-spacing: -0.02em;
+  color: #ecebe7;
 }
 
 .cc-progress {
@@ -142,17 +139,7 @@
     0 0 0 1px #2c2e33,
     0 0 0 6px #121316,
     0 0 0 7px #2a2c31,
-    0 40px 80px -30px rgba(0, 0, 0, 0.9),
-    0 0 120px -40px rgba(240, 168, 28, 0.25);
-}
-
-.cc-fade-in {
-  animation: cc-fade-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes cc-fade-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+    0 40px 80px -30px rgba(0, 0, 0, 0.9);
 }
 
 /* ---------- animated style previews (tiny 9:16 screens) ---------- */
@@ -241,16 +228,14 @@
 @keyframes pv-cap { 0%, 10% { transform: scale(0.6); opacity: 0; } 25%, 85% { transform: scale(1); opacity: 0.9; } 100% { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .pv > i, .pv > b, .pv::after, .cc-progress-indeterminate, .cc-fade-in { animation: none !important; }
+  .pv > i, .pv > b, .pv::after, .cc-progress-indeterminate { animation: none !important; }
 }
 
 /* ---------------------------------------------------------------- MovieBox browser */
 .mb-label {
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #6b6f78;
+  color: #8d9099;
   margin-bottom: 6px;
 }
 .mb-chip {

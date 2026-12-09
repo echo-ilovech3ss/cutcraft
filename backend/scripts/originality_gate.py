@@ -102,6 +102,9 @@ def check_spec(spec: Dict[str, Any]) -> None:
 
     texts = [("sequence name", str(tl.get("name") or ""))]
     texts += [(f"caption #{c.get('index', i + 1)}", str(c.get("text") or "")) for i, c in enumerate(tl.get("captions") or [])]
+    fx = spec.get("fx") or {}
+    texts += [(f"text layer #{i + 1}", str(t.get("text") or "")) for i, t in enumerate(fx.get("text_layers") or [])]
+    texts += [("watermark text", str((fx.get("brand") or {}).get("text") or ""))]
     for field, text in texts:
         lowered = text.lower()
         for pat in patterns:

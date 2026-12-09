@@ -62,6 +62,7 @@ except Exception:  # pragma: no cover
     beat_fx = None  # type: ignore
 
 import originality_gate  # same folder, repeats the Rust originality guard inside the renderer
+import overlay_layers  # text layers in the reference's style and the creator's watermark (compiled edits)
 
 # =============================================================================
 # Easing
@@ -1649,6 +1650,8 @@ def render(spec_path: str, out_path: str) -> None:
     bump_beats = [b for b in beats if look.bump_all_beats or b >= drop - 0.05]
     noise_x, noise_y, noise_r = Noise1D(11), Noise1D(23), Noise1D(37)
     fxtl = beat_fx.FxTimeline(fx, W, H, fps) if channel else None
+    text_layers = overlay_layers.TextLayers(fx.get("text_layers") or [], W, H)
+    brand_layer = overlay_layers.BrandLayer(fx.get("brand"), W, H)
 
     # ---- encoder -------------------------------------------------------------
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -2266,12 +2269,15 @@ def render(spec_path: str, out_path: str) -> None:
                     overlay_bgra(frame, l2, W // 2, cy, op)
                     break
 
+        frame = text_layers.draw(frame, t)
         if fxtl is not None:
             frame = fxtl.title(frame, t)
             frame = fxtl.flash(frame, t)
         flash_total = clamp(flash + extra_flash, 0.0, 1.0)
         if flash_total > 0:
             frame = screen_white(frame, flash_total)
+        # The watermark is the last thing drawn. No grade, shake, flash or blur reaches it.
+        frame = brand_layer.draw(frame, t)
         # No fade from/to black: frame 0 is the platform thumbnail and shorts loop, so
         # the first and last frames must be real pictures (audio still gets click-free fades).
 

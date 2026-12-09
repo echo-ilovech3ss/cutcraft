@@ -34,6 +34,9 @@ pub struct SkillRunContext {
     pub reference: Option<ReferenceRecord>,
     /// Director bible and skill rules for agent prompts.
     pub knowledge: Arc<PromptKnowledge>,
+    /// The clip sources for a reference edit: the user's library, MovieBox and stock. `None` in tests and when
+    /// no reference is attached.
+    pub sourcer: Option<Arc<crate::sourcing::ClipSourcer>>,
 }
 
 impl SkillRunContext {
@@ -98,7 +101,14 @@ pub fn initial_steps_for_skill(skill: &SkillManifest) -> Vec<WorkflowStep> {
             step("speech", "Transcribing word timestamps"),
             step("export", "Building SRT & Premiere XML"),
         ],
-        Some(p) if p == "edit" || p == "reference-edit" || p.starts_with("edit:") => vec![
+        Some("reference-edit") => vec![
+            step("ingest", "Reading your footage"),
+            step("cast", "Matching clips to the reference's shots"),
+            step("audio", "Building the soundtrack"),
+            step("compile", "Compiling the timeline"),
+            step("render", "Rendering and checking against the reference"),
+        ],
+        Some(p) if p == "edit" || p.starts_with("edit:") => vec![
             step("ingest", "Ingesting clips, music & subtitles"),
             step("mine", "Finding hero moments"),
             step("beats", "Locking the beat grid & drop"),
@@ -140,7 +150,7 @@ pub async fn execute_skill_job(
     let job_dir = ctx.project_root.join("data").join("jobs").join(&ctx.job_id);
     let result = match skill.builtin_pipeline.as_deref() {
         Some("reel-recreate") => run_reel_recreate(&ctx, &job_dir, &req, llm_plan).await,
-        Some("reference-edit") => run_reference_edit(&ctx, &job_dir, &req).await,
+        Some("reference-edit") => run_reference_job(&ctx, &job_dir, &req).await,
         Some("smart-clean") => run_smart_clean(&ctx, &job_dir, &req).await,
         Some("auto-captions") => run_auto_captions(&ctx, &job_dir, &req).await,
         Some("match-cut") => run_match_cut(&ctx, &job_dir, &req).await,
@@ -1004,6 +1014,232 @@ async fn download_music(url: &str, out_dir: &Path) -> Result<PathBuf> {
         }
     }
     bail!("music download produced no file")
+}
+
+/// Entry for `/reference-edit`. A reference with Edit DNA gets the full pipeline. A reference whose DNA could
+/// not be built (the coarse preview only) keeps the older length-only edit, and the summary says so.
+async fn run_reference_job(
+    ctx: &SkillRunContext,
+    job_dir: &Path,
+    req: &ChatRunRequest,
+) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
+    let has_dna = ctx.reference.as_ref().map(|r| r.status == ReferenceStatus::Ready && r.dna_path.is_some()).unwrap_or(false);
+    if has_dna {
+        run_dna_edit(ctx, job_dir, req).await
+    } else {
+        let (timeline, exports, mut summary, msg) = run_reference_edit(ctx, job_dir, req).await?;
+        summary["fallback"] = serde_json::json!("The reference has no Edit DNA, so only its length was applied.");
+        Ok((timeline, exports, summary, msg))
+    }
+}
+
+/// Forwards pipeline progress to the job's steps.
+struct JobProgress<'a> {
+    ctx: &'a SkillRunContext,
+}
+
+impl crate::dna::pipeline::Progress for JobProgress<'_> {
+    fn report<'a>(&'a self, step: &'static str, pct: u8, detail: String) -> futures_util::future::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let status = if pct >= 100 { StepStatus::Done } else { StepStatus::Working };
+            self.ctx.update_step(step, status, pct, Some(detail)).await;
+        })
+    }
+}
+
+/// The user's footage and music for a reference edit, with notes on where each piece came from.
+struct DnaInputs {
+    footage: Vec<PathBuf>,
+    music_file: Option<PathBuf>,
+    notes: Vec<String>,
+}
+
+async fn gather_dna_inputs(
+    ctx: &SkillRunContext,
+    job_dir: &Path,
+    req: &ChatRunRequest,
+    brief: &crate::brief::Brief,
+    reference: &ReferenceRecord,
+    guard: &OriginalityGuard,
+    duration_sec: f64,
+) -> Result<DnaInputs> {
+    use crate::brief::MusicBrief;
+    let mut footage: Vec<PathBuf> = Vec::new();
+    let mut music_file: Option<PathBuf> = None;
+    let mut notes: Vec<String> = Vec::new();
+
+    for f in &req.local_files {
+        let p = PathBuf::from(f);
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if matches!(ext.as_str(), "srt" | "vtt" | "lrc" | "jpg" | "jpeg" | "png" | "webp") {
+            continue;
+        }
+        if matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac" | "opus") {
+            guard.check_audio_path("music file", &p)?;
+            music_file.get_or_insert(p);
+            continue;
+        }
+        guard.check_source_path(&format!("clip '{}'", p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()), &p)?;
+        if !footage.contains(&p) {
+            footage.push(p);
+        }
+    }
+
+    // a link the user gave for the music, in the request or in the brief
+    let music_link = match &brief.music {
+        MusicBrief::Link { url } => Some(url.clone()),
+        _ => opt_str(req, "music_url").map(String::from),
+    };
+    if let (Some(url), None) = (music_link, &music_file) {
+        guard.check_audio_url("music link", &url)?;
+        ctx.update_step("ingest", StepStatus::Working, 20, Some("Downloading the music you linked".into())).await;
+        let mp = download_music(&url, &job_dir.join("music")).await?;
+        guard.check_audio_path("music link", &mp)?;
+        music_file = Some(mp);
+    }
+
+    // clip links
+    let links: Vec<String> = if req.media_urls.is_empty() { Vec::new() } else { req.media_urls.clone() };
+    for (i, u) in links.iter().enumerate().take(6) {
+        guard.check_source_url(&format!("clip link {}", i + 1), u)?;
+        ctx.update_step("ingest", StepStatus::Working, 25, Some(format!("Downloading {u}"))).await;
+        let dl = downloader::download_url(u, &job_dir.join(format!("download_{i}"))).await?;
+        guard.check_source_path(&format!("clip link {}", i + 1), &dl)?;
+        footage.push(dl);
+    }
+
+    // the library, MovieBox and stock, as the brief chose
+    if let Some(sourcer) = &ctx.sourcer {
+        let plan = crate::sourcing::SourcingPlan {
+            chosen: brief.footage.extra_sources.clone(),
+            query: crate::sourcing::SourceQuery { text: brief.footage.query.clone(), ..Default::default() },
+            needed_clips: crate::brief::needed_clips(duration_sec),
+        };
+        ctx.update_step("ingest", StepStatus::Working, 40, Some("Gathering clips from your sources".into())).await;
+        let pool = sourcer.gather(&plan, guard).await;
+        notes.push(pool.summary());
+        notes.extend(pool.license_notes.iter().cloned());
+        notes.extend(pool.rejected.iter().map(|r| format!("Left out: {r}")));
+        let (files, failed) = sourcer.fetch_pool(&pool, &job_dir.join("sourced")).await;
+        notes.extend(failed.into_iter().map(|f| format!("Could not download {f}")));
+        for p in files {
+            if guard.check_source_path("sourced clip", &p).is_err() {
+                continue;
+            }
+            if !footage.contains(&p) {
+                footage.push(p);
+            }
+        }
+    }
+    let _ = reference;
+    Ok(DnaInputs { footage, music_file, notes })
+}
+
+/// The Edit DNA pipeline: cast the user's footage into the reference's shots, mix the soundtrack, compile the
+/// timeline and render it with the fidelity loop. See `dna::pipeline`.
+async fn run_dna_edit(
+    ctx: &SkillRunContext,
+    job_dir: &Path,
+    req: &ChatRunRequest,
+) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
+    use crate::brief::{Brief, BriefContext, BriefState, DnaFacts, Step as BriefStep};
+    tokio::fs::create_dir_all(job_dir).await?;
+    let reference = ctx.reference.as_ref().context("Reference Edit needs a reference video.")?;
+    let dna_path = reference.dna_path.as_ref().context("The reference has no Edit DNA yet.")?;
+    let dna = crate::dna::EditDna::load(Path::new(dna_path)).map_err(anyhow::Error::msg)?;
+    let guard = ctx.originality_guard(req);
+    for key in ["captions", "top_title", "bottom_tag"] {
+        if let Some(text) = opt_str(req, key) {
+            guard.check_text(key, text)?;
+        }
+    }
+
+    ctx.update_step("ingest", StepStatus::Working, 5, Some("Reading the brief".into())).await;
+    // The chat locks the brief and sends it. A request without one gets the recommended answer to every question.
+    let brief: Brief = match req.options.get("brief").cloned().and_then(|v| serde_json::from_value::<Brief>(v).ok()) {
+        Some(b) => b,
+        None => {
+            let c = BriefContext {
+                dna: DnaFacts::from_dna(&dna),
+                // only whether there is any footage matters here, and the pool is checked after this
+                user_footage_sec: if req.local_files.is_empty() && req.media_urls.is_empty() && ctx.sourcer.is_none() { 0.0 } else { 1.0 },
+                user_music_path: None,
+                user_music_url: opt_str(req, "music_url").map(String::from),
+                reference_track_found: reference.audio.as_ref().map(|a| a.matched),
+                brand_configured: crate::brief::brand_path(&ctx.project_root).is_file(),
+                stock_available: crate::brief::stock_available(),
+                moviebox_available: false,
+            };
+            match crate::brief::advance(&c, &BriefState::default(), &Default::default(), &req.message, true).1 {
+                BriefStep::Ready { brief } => brief,
+                BriefStep::Blocked { reply } => bail!(reply),
+                BriefStep::Ask { .. } => bail!("The brief could not be settled without asking."),
+            }
+        }
+    };
+
+    let inputs = gather_dna_inputs(ctx, job_dir, req, &brief, reference, &guard, dna.source.duration_sec).await?;
+    if inputs.footage.is_empty() {
+        bail!("Attach clips, pick some from your library, or set a stock key to build this edit.");
+    }
+    let quality = opt_str(req, "quality").unwrap_or("preview").to_string();
+    let target_sec = req.options.get("duration_sec").and_then(|v| v.as_f64()).filter(|d| *d > 0.5);
+    let name = reference.title.clone().filter(|t| !t.trim().is_empty()).map(|t| format!("{t} edit")).unwrap_or_else(|| "Reference edit".into());
+    let request = crate::dna::pipeline::DnaEditRequest {
+        project_root: &ctx.project_root,
+        job_dir,
+        reference,
+        brief: &brief,
+        footage: &inputs.footage,
+        music_file: inputs.music_file.clone(),
+        name,
+        target_sec,
+        quality: &quality,
+        max_rounds: req.options.get("fidelity_rounds").and_then(|v| v.as_u64()).map(|n| n.clamp(1, 5) as usize).unwrap_or(crate::dna::pipeline::DEFAULT_ROUNDS),
+    };
+    let out = crate::dna::pipeline::run(&request, &JobProgress { ctx }).await?;
+
+    let exports = write_all_exports(&ctx.project_root, job_dir, &out.timeline, "reel_recreate", Some(&out.video)).await?;
+    let mut notes: Vec<String> = Vec::new();
+    notes.extend(brief.notes.iter().cloned());
+    notes.extend(inputs.notes.iter().cloned());
+    notes.extend(out.cast_notes.iter().cloned());
+    notes.extend(out.audio_notes.iter().cloned());
+    notes.extend(out.compile.notes.iter().cloned());
+    let summary = serde_json::json!({
+        "pipeline": "edit_dna",
+        "ir_version": crate::dna::ir::IR_VERSION,
+        "reference": {
+            "id": reference.id,
+            "title": reference.title,
+            "originality_guard": "on",
+        },
+        "duration_sec": out.timeline.duration_sec,
+        "fps": out.timeline.fps,
+        "shots": out.compile.clips,
+        "events": out.compile.events,
+        "text_layers": out.compile.text_layers,
+        "brand": out.compile.brand,
+        "cast_mean_score": out.cast_mean_score,
+        "quality": quality,
+        "fidelity": out.fidelity,
+        "fidelity_summary": out.fidelity_summary,
+        "matched_reference": out.passed,
+        "notes": notes,
+    });
+    let verdict = match (&out.fidelity_summary, out.passed) {
+        (Some(s), true) => format!(" Checked against the reference: {s}"),
+        (Some(s), false) => format!(" It does not fully match the reference yet. {s}"),
+        (None, _) => " The match to the reference could not be checked.".to_string(),
+    };
+    let msg = format!(
+        "Your edit is ready: {} shots, {:.1} s at {:.0} fps.{} Watch it, download the MP4, or export to Premiere and After Effects.",
+        out.compile.clips, out.timeline.duration_sec, out.timeline.fps, verdict
+    );
+    Ok((out.timeline, exports, summary, msg))
 }
 
 /// Conductor for `/reference-edit`. It requires a ready reference and the user's own clips, then
@@ -2014,6 +2250,30 @@ async fn run_hero_gate(
     gated_sheet
 }
 
+/// The JSON the renderer reads. A compiled (v2) timeline renders at its own frame rate, so a 24 fps reference
+/// gives a 24 fps edit. The older planners always rendered at 60.
+pub fn seamless_spec(timeline: &TimelineIR, fx: serde_json::Value, quality: &str, originality: serde_json::Value) -> serde_json::Value {
+    let base_w = timeline.width.max(360);
+    let base_h = timeline.height.max(360);
+    let (w, h) = if quality == "final" {
+        (base_w, base_h)
+    } else {
+        let pw = 720u32;
+        let ph = ((720.0 * base_h as f64 / base_w as f64).round() as u32) & !1;
+        (pw, ph.max(360))
+    };
+    let fps = if crate::dna::ir::ir_version(timeline) >= 2 { timeline.fps.clamp(24.0, 60.0) } else { 60.0 };
+    serde_json::json!({
+        "timeline": timeline,
+        "fx": fx,
+        "quality": quality,
+        "width": w,
+        "height": h,
+        "fps": fps,
+        "originality": originality,
+    })
+}
+
 /// Runs `scripts/seamless_engine.py`, streaming its PROGRESS lines into the render step.
 pub async fn render_seamless(
     ctx: &SkillRunContext,
@@ -2024,24 +2284,7 @@ pub async fn render_seamless(
 ) -> Result<PathBuf> {
     // Last gate before pixels are produced. The spec carries the same rule to the renderer.
     guard.check_timeline(timeline)?;
-    let base_w = timeline.width.max(360);
-    let base_h = timeline.height.max(360);
-    let (w, h) = if quality == "final" {
-        (base_w, base_h)
-    } else {
-        let pw = 720u32;
-        let ph = ((720.0 * base_h as f64 / base_w as f64).round() as u32) & !1;
-        (pw, ph.max(360))
-    };
-    let spec = serde_json::json!({
-        "timeline": timeline,
-        "fx": timeline.metadata.get("fx").cloned().unwrap_or_default(),
-        "quality": quality,
-        "width": w,
-        "height": h,
-        "fps": 60,
-        "originality": guard.to_spec(),
-    });
+    let spec = seamless_spec(timeline, timeline.metadata.get("fx").cloned().unwrap_or_default(), quality, guard.to_spec());
     let spec_path = job_dir.join("seamless_spec.json");
     tokio::fs::write(&spec_path, serde_json::to_string_pretty(&spec)?).await?;
     let suffix = if quality == "final" { "1080p" } else { "preview" };

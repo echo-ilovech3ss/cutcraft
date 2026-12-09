@@ -7,6 +7,8 @@ pub enum ProviderKind {
     AgyCli,
     ClaudeCli,
     GeminiCli,
+    /// `opencode run`, which reaches every provider configured in the user's OpenCode (DeepSeek, GPT-OSS, any open model).
+    OpencodeCli,
     OpenaiCompatible,
     Anthropic,
     Gemini,
@@ -196,6 +198,62 @@ impl Default for AppConfig {
                     note: "Native Google Gemini API with multimodal keyframe inspection".to_string(),
                 },
                 ModelPreset {
+                    id: "opencode".to_string(),
+                    label: "OpenCode (any model you have set up)".to_string(),
+                    provider: "opencode run".to_string(),
+                    provider_kind: ProviderKind::OpencodeCli,
+                    base_url: "cli://opencode".to_string(),
+                    model_name: "default".to_string(),
+                    api_key: String::new(),
+                    reasoning_effort: "high".to_string(),
+                    intelligence_mode: IntelligenceMode::Director,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Runs `opencode run` with your OpenCode providers. Choose Fetch available models to list the `provider/model` ids from `opencode models`, then pick DeepSeek Flash, GPT-OSS or any other. `default` uses OpenCode's own default.".to_string(),
+                },
+                ModelPreset {
+                    id: "deepseek-api".to_string(),
+                    label: "DeepSeek (OpenAI-compatible API)".to_string(),
+                    provider: "DeepSeek".to_string(),
+                    provider_kind: ProviderKind::OpenaiCompatible,
+                    base_url: "https://api.deepseek.com/v1".to_string(),
+                    model_name: "deepseek-chat".to_string(),
+                    api_key: std::env::var("DEEPSEEK_API_KEY").unwrap_or_default(),
+                    reasoning_effort: "medium".to_string(),
+                    intelligence_mode: IntelligenceMode::Router,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Set your DeepSeek key, choose Fetch available models and pick the Flash model your account lists.".to_string(),
+                },
+                ModelPreset {
+                    id: "gpt-oss-local".to_string(),
+                    label: "GPT-OSS (local Ollama)".to_string(),
+                    provider: "Ollama".to_string(),
+                    provider_kind: ProviderKind::OpenaiCompatible,
+                    base_url: "http://127.0.0.1:11434/v1".to_string(),
+                    model_name: "gpt-oss:20b".to_string(),
+                    api_key: String::new(),
+                    reasoning_effort: "medium".to_string(),
+                    intelligence_mode: IntelligenceMode::Router,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Run `ollama pull gpt-oss:20b` first. Works the same with LM Studio, vLLM or a llama.cpp server: change the base URL.".to_string(),
+                },
+                ModelPreset {
+                    id: "openai-compatible-custom".to_string(),
+                    label: "Custom OpenAI-compatible endpoint".to_string(),
+                    provider: "Custom".to_string(),
+                    provider_kind: ProviderKind::OpenaiCompatible,
+                    base_url: String::new(),
+                    model_name: String::new(),
+                    api_key: String::new(),
+                    reasoning_effort: "medium".to_string(),
+                    intelligence_mode: IntelligenceMode::Router,
+                    supports_vision: false,
+                    supports_tools: true,
+                    note: "Any server that answers POST /chat/completions: Groq, Together, Fireworks, a proxy, or your own. Fill in the base URL, key and model.".to_string(),
+                },
+                ModelPreset {
                     id: "qwen4-35b-a3b-local".to_string(),
                     label: "Qwen 4 35B A3B (Local Ollama)".to_string(),
                     provider: "Ollama / llama.cpp".to_string(),
@@ -236,11 +294,20 @@ impl AppConfig {
     pub fn load_or_default(root: &Path) -> Self {
         let path = Self::config_path(root);
         if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
+                cfg.add_new_builtin_presets();
                 return cfg;
             }
         }
         Self::default()
+    }
+
+    /// A saved config predates presets added later. Adds the missing built-in ones and leaves every preset the
+    /// user already has, edited or not, exactly as it is.
+    pub fn add_new_builtin_presets(&mut self) {
+        let have: std::collections::HashSet<String> = self.models.iter().map(|m| m.id.clone()).collect();
+        let fresh: Vec<ModelPreset> = Self::default().models.into_iter().filter(|m| !have.contains(&m.id)).collect();
+        self.models.extend(fresh);
     }
 
     pub fn save(&self, root: &Path) -> anyhow::Result<()> {
@@ -267,5 +334,41 @@ impl AppConfig {
         } else {
             self.api_key.trim()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_models_are_available_out_of_the_box() {
+        let c = AppConfig::default();
+        for id in ["opencode", "deepseek-api", "gpt-oss-local", "openai-compatible-custom"] {
+            assert!(c.models.iter().any(|m| m.id == id), "{id}");
+        }
+        let oc = c.models.iter().find(|m| m.id == "opencode").unwrap();
+        assert_eq!(oc.provider_kind, ProviderKind::OpencodeCli);
+        let ids: std::collections::HashSet<_> = c.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids.len(), c.models.len(), "preset ids are unique");
+    }
+
+    #[test]
+    fn an_older_saved_config_gains_the_new_presets_and_keeps_its_own_edits() {
+        let mut old = AppConfig::default();
+        old.models.retain(|m| m.id != "opencode" && m.id != "gpt-oss-local");
+        old.models.iter_mut().find(|m| m.id == "deepseek-api").unwrap().model_name = "my-flash".into();
+        old.add_new_builtin_presets();
+        assert!(old.models.iter().any(|m| m.id == "opencode"));
+        assert!(old.models.iter().any(|m| m.id == "gpt-oss-local"));
+        assert_eq!(old.models.iter().find(|m| m.id == "deepseek-api").unwrap().model_name, "my-flash");
+        let n = old.models.len();
+        old.add_new_builtin_presets();
+        assert_eq!(old.models.len(), n, "running it twice adds nothing");
+    }
+
+    #[test]
+    fn the_provider_kind_serialises_as_a_snake_case_word() {
+        assert_eq!(serde_json::to_string(&ProviderKind::OpencodeCli).unwrap(), "\"opencode_cli\"");
     }
 }

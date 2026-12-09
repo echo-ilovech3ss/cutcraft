@@ -142,7 +142,7 @@ export function Sidebar({
           <div className="space-y-2">
             {categories.map((cat) => (
             <div key={cat}>
-            <p className="px-1 pb-1 text-[9.5px] uppercase tracking-[0.12em] text-[#5b5f68]">{cat}</p>
+            <p className="px-1 pb-1 text-[10px] text-[#6b6f78]">{cat}</p>
             <div className="space-y-0.5">
             {skills.filter((s) => (s.category || 'Skills') === cat).map((skill) => {
               const Icon = skillIcon(skill.id);
@@ -256,7 +256,7 @@ export function Sidebar({
                   >
                     <p className="text-xs font-medium truncate text-[#E8E6E1]">{th.title}</p>
                     <p className="text-[10px] font-mono text-[#6b6f78] truncate">
-                      {th.selected_style ?? 'chat'} · {th.messages.length} msgs
+                      {th.selected_style ?? 'chat'}, {th.messages.length} messages
                     </p>
                   </button>
                 );

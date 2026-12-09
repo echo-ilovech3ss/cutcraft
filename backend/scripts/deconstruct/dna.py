@@ -65,6 +65,40 @@ def _shot_index(shots: List[Tuple[int, int]], n: int) -> np.ndarray:
     return out
 
 
+# Parameter ranges of docs/edit-dna.schema.json. A fit outside them is a measurement on footage the effect
+# models do not explain (a clip with its own camera motion, say). The value is clamped and listed in
+# analysis.clamped, so one wild number does not make the whole document invalid.
+_RANGES: Dict[str, Dict[str, Tuple[float, float]]] = {
+    "zoom_punch": {"scale": (1.0, 2.0), "decay": (0.03, 2.0)},
+    "shake": {"amp": (0.002, 0.12), "hz": (1.0, 40.0), "decay": (0.03, 2.0), "rot_deg": (0.0, 8.0)},
+    "flash": {"dur": (0.01, 1.0), "alpha": (0.03, 1.0)},
+    "rgb_split": {"frac": (0.002, 0.08), "decay": (0.02, 1.5)},
+    "impact_frame": {"frames": (1.0, 6.0)},
+    "flicker": {"hz": (2.0, 60.0), "alpha": (0.05, 0.95), "dur": (0.1, 5.0)},
+    "letterbox": {"frac": (0.01, 0.45), "in": (0.02, 1.0), "until": (0.0, 1.0e6)},
+    "blur_in": {"dur": (0.05, 1.0), "radius": (0.002, 0.1)},
+    "glow": {"amount": (0.05, 1.5), "decay": (0.05, 2.0)},
+    "film_burn": {"dur": (0.1, 3.0), "alpha": (0.05, 1.0)},
+}
+
+
+def clamp_params(kind: str, params: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Params limited to the schema ranges, and a record of each value that had to move."""
+    rng = _RANGES.get(kind, {})
+    out: Dict[str, Any] = {}
+    moved: List[Dict[str, Any]] = []
+    for k, v in params.items():
+        if k in rng and not isinstance(v, str):
+            lo, hi = rng[k]
+            c = min(hi, max(lo, float(v)))
+            if c != float(v):
+                moved.append({"param": k, "measured": float(v), "used": c})
+            out[k] = c
+        else:
+            out[k] = v
+    return out, moved
+
+
 def _confidence(residual: float) -> str:
     return "high" if residual < 1.0 else "medium" if residual < 2.0 else "low"
 
@@ -150,10 +184,13 @@ def build(
                        **({"tau": _r(tau, 5)} if tau else {})})
     events.sort(key=lambda d: (d["frame"], d["type"]))
     out_events: List[Dict[str, Any]] = []
+    clamped: List[Dict[str, Any]] = []
     for i, e in enumerate(events):
         fr = e["frame"]
         t = fr / fps - float(e.pop("tau", 0.0))
         params = {k: (v if isinstance(v, str) else _r(v, 5)) for k, v in e["params"].items()}
+        params, moved = clamp_params(e["type"], params)
+        clamped += [{"event": f"e{i}", "type": e["type"], "frame": fr, **m} for m in moved]
         out_events.append({
             "id": f"e{i}", "type": e["type"], "frame": fr, "t": _r(max(0.0, t), 5), "shot": int(shot_of[min(fr, n - 1)]),
             "on_cut": bool(any(abs(fr - c) <= 1 for c in cut_frames)), "params": params,
@@ -265,7 +302,7 @@ def build(
         "letterbox": {"static": ({"frac": _r(static_lb["frac"], 4)} if static_lb else None)},
         "audio": {"present": bool(probe.has_audio)},
         "unmatched": [{**u, "t": _r(u["frame"] / fps), "strength": _r(u.get("strength", 0.0), 4)} for u in unmatched],
-        "analysis": {"seconds": _r(time.time() - t_start, 2), "ocr": bool(ocr is not None)},
+        "analysis": {"seconds": _r(time.time() - t_start, 2), "ocr": bool(ocr is not None), "clamped": clamped},
     }
     return plain(doc)
 

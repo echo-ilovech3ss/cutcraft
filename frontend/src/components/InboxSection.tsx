@@ -65,7 +65,7 @@ export function InboxSection({ items, attachedFiles, onAttach, onDetach, onChang
       </div>
 
       {linkOpen && (
-        <div className="mb-2 flex gap-1 cc-fade-in">
+        <div className="mb-2 flex gap-1">
           <input
             autoFocus
             value={link}
@@ -136,7 +136,7 @@ export function InboxSection({ items, attachedFiles, onAttach, onDetach, onChang
                       {it.title}
                     </p>
                     <p className="text-[10px] text-[#6b6f78] truncate">
-                      {[se, it.provider, it.source.startsWith('moviebox') ? null : it.source].filter(Boolean).join(' · ')}
+                      {[se, it.provider, it.source.startsWith('moviebox') ? null : it.source].filter(Boolean).join(', ')}
                     </p>
                     {it.status === 'ready' ? (
                       <div className="flex items-center gap-1 mt-1">

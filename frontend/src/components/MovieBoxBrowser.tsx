@@ -9,7 +9,6 @@ import {
   Plus,
   Scissors,
   Search,
-  Sparkles,
   Star,
   Subtitles,
   Tv,
@@ -93,7 +92,7 @@ function TitleCard({ t, active, onOpen }: { t: MbTitle; active: boolean; onOpen:
       >
         <Poster t={t} className="w-full h-full" />
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-        <span className="absolute top-1.5 left-1.5 px-1.5 py-[1px] rounded bg-black/65 backdrop-blur text-[9px] font-semibold tracking-wide uppercase text-[#ecebe7]">
+        <span className="absolute top-1.5 left-1.5 px-1.5 py-[1px] rounded bg-black/65 backdrop-blur text-[10px] font-semibold text-[#ecebe7]">
           {t.kind === 'series' ? 'Series' : 'Movie'}
         </span>
         {t.rating && (
@@ -109,7 +108,7 @@ function TitleCard({ t, active, onOpen }: { t: MbTitle; active: boolean; onOpen:
         )}
       </div>
       <p className="mt-1.5 text-[11.5px] font-medium text-[#ecebe7] leading-tight line-clamp-2">{t.title}</p>
-      <p className="text-[10px] text-[#6b6f78] truncate">{[t.year, t.genre?.split(',')[0]].filter(Boolean).join(' · ')}</p>
+      <p className="text-[10px] text-[#6b6f78] truncate">{[t.year, t.genre?.split(',')[0]].filter(Boolean).join(', ')}</p>
     </button>
   );
 }
@@ -127,8 +126,8 @@ function Shelf({ shelf, activeId, onOpen }: { shelf: MbShelf; activeId?: string;
   );
 }
 
-const MODES: { id: MbMode; label: string; hint: string; icon: typeof Sparkles }[] = [
-  { id: 'highlights', label: 'Highlights', hint: 'Short moments sampled across the whole title — the best edit fuel, fast to grab', icon: Sparkles },
+const MODES: { id: MbMode; label: string; hint: string; icon: typeof Film }[] = [
+  { id: 'highlights', label: 'Highlights', hint: 'Short moments sampled across the whole title. Fast to grab and the best edit material.', icon: Film },
   { id: 'range', label: 'Clip', hint: 'One exact section, e.g. a fight scene', icon: Scissors },
   { id: 'full', label: 'Full', hint: 'The entire file (large, slow)', icon: Film },
 ];
@@ -271,7 +270,7 @@ function DetailPanel({
             <p className="text-[11px] text-[#a2a5ad] mt-0.5 truncate">
               {[details?.year ?? base.year, runtime, (details?.genre ?? base.genre)?.split(',').slice(0, 2).join(', ')]
                 .filter(Boolean)
-                .join(' · ')}
+                .join(', ')}
             </p>
             {(details?.rating ?? base.rating) && (
               <p className="text-[11px] text-[#ffd98a] flex items-center gap-1 mt-0.5">
@@ -412,7 +411,7 @@ function DetailPanel({
             ) : streams ? (
               <div className="flex flex-wrap gap-1.5">
                 <button onClick={() => setStreamUrl('')} className={`mb-chip ${streamUrl === '' ? 'mb-chip-on' : ''}`}>
-                  Auto{autoStream ? ` · ${autoStream.resolution ?? ''}p` : ''}
+                  Auto{autoStream ? ` (${autoStream.resolution ?? ''}p)` : ''}
                 </button>
                 {streams.streams.map((s) => (
                   <button
@@ -472,7 +471,7 @@ function DetailPanel({
             <Loader2 className="w-4 h-4 animate-spin" />
           ) : added ? (
             <>
-              <Check className="w-4 h-4" /> Grabbing — it lands in your Inbox
+              <Check className="w-4 h-4" /> Grabbing. It lands in your Inbox.
             </>
           ) : (
             <>
@@ -551,7 +550,7 @@ export function MovieBoxBrowser({ open, onClose, onAdded }: MovieBoxBrowserProps
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-5 cc-fade-in" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-5" onMouseDown={onClose}>
       <div
         onMouseDown={(e) => e.stopPropagation()}
         className="w-full max-w-[1280px] h-full max-h-[860px] rounded-2xl overflow-hidden border border-[#2a2c31] bg-[#141517] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.95)] flex flex-col"
@@ -615,7 +614,7 @@ export function MovieBoxBrowser({ open, onClose, onAdded }: MovieBoxBrowserProps
                   ))}
                 </div>
                 {!searching && results.length === 0 && (
-                  <div className="py-16 text-center text-[12px] text-[#6b6f78]">Nothing found — try the original title.</div>
+                  <div className="py-16 text-center text-[12px] text-[#6b6f78]">Nothing found. Try the original title.</div>
                 )}
               </div>
             ) : shelves ? (

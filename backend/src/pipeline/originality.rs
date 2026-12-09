@@ -403,6 +403,17 @@ impl OriginalityGuard {
         for cue in &tl.captions {
             self.check_text(&format!("caption #{}", cue.index), &cue.text)?;
         }
+        // compiled (v2) edits keep their text layers and watermark in the effect spec
+        if let Some(fx) = tl.metadata.get("fx") {
+            if let Some(layers) = fx.get("text_layers").and_then(|v| v.as_array()) {
+                for (i, l) in layers.iter().enumerate() {
+                    self.check_text(&format!("text layer #{}", i + 1), l.get("text").and_then(|t| t.as_str()).unwrap_or(""))?;
+                }
+            }
+            if let Some(t) = fx.get("brand").and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
+                self.check_text("watermark text", t)?;
+            }
+        }
 
         let used_on_video: HashSet<&str> = tl
             .video_tracks
@@ -612,6 +623,18 @@ pub(crate) mod tests {
             canonical_media_url("https://www.tiktok.com/@someone/video/7312345678901234567?lang=en"),
             "tiktok:7312345678901234567"
         );
+    }
+
+    #[test]
+    fn a_compiled_edit_cannot_carry_the_creators_handle_in_a_text_layer_or_the_watermark() {
+        let guard = OriginalityGuard::new().with_branding(["@EditKing"]);
+        let mut tl = timeline(vec![], vec![], vec![]);
+        tl.metadata.insert("fx".into(), serde_json::json!({"text_layers": [{"text": "Never again"}], "brand": {"text": "@maya"}}));
+        assert!(guard.check_timeline(&tl).is_ok());
+        tl.metadata.insert("fx".into(), serde_json::json!({"text_layers": [{"text": "by @editking"}]}));
+        assert!(guard.check_timeline(&tl).is_err());
+        tl.metadata.insert("fx".into(), serde_json::json!({"brand": {"text": "@EditKing"}}));
+        assert!(guard.check_timeline(&tl).is_err());
     }
 
     #[test]

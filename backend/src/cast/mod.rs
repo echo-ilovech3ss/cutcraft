@@ -16,6 +16,7 @@
 //! out, so a known good match always beats an unknown one.
 
 pub mod hungarian;
+pub mod windows;
 
 use crate::dna::{EditDna, Shot};
 use serde::{Deserialize, Serialize};

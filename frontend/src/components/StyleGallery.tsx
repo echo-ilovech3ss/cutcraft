@@ -9,8 +9,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Fast speed ramps, PiP zoom portals, radial zoom-blur & whip snaps',
     framing: 'fill',
     framing_label: 'Full 9:16 face-tracked',
-    grade_summary: 'Teal-slate shadows · halation glow · high contrast',
-    pace_summary: '1.3s buildup → 0.5–0.8s rapid ramps & PiP bursts',
+    grade_summary: 'Teal-slate shadows, halation glow, high contrast',
+    pace_summary: '1.3s buildup to 0.5 to 0.8s rapid ramps & PiP bursts',
     caption_style_label: 'Rapid center pop words + animated accent glow',
     swatch: ['#0d1620', '#274056', '#ff453a'],
     pre_shot_sec: 1.3,
@@ -25,8 +25,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: '21:9 bars, word-pop captions, inset reaction cards & mirror whips',
     framing: 'cinema_bars',
     framing_label: '21:9 cinema bars on #000',
-    grade_summary: 'Warm highlights · deep teal shadows · 35mm grain',
-    pace_summary: '1.6s tension build → 0.85s beat-locked hits & card pops',
+    grade_summary: 'Warm highlights, deep teal shadows, 35mm grain',
+    pace_summary: '1.6s tension build to 0.85s beat-locked hits & card pops',
     caption_style_label: 'Word-by-word pop pill (never covers faces)',
     swatch: ['#0a151b', '#c9854c', '#ffc478'],
     pre_shot_sec: 1.6,
@@ -41,8 +41,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: '#000 canvas, red+white top title, word-pop quotes & zoom-blur dips',
     framing: 'dark_box',
     framing_label: 'Centered 4:3 dark frame on #000',
-    grade_summary: 'Dark vignette · crushed shadows · B&W drop shift',
-    pace_summary: '1.4s → 0.95s hypnotic cuts · dips & inset cards',
+    grade_summary: 'Dark vignette, crushed shadows, B&W drop shift',
+    pace_summary: '1.4s to 0.95s hypnotic cuts, dips & inset cards',
     caption_style_label: 'White + crimson serif title & word-pop quotes',
     swatch: ['#050507', '#1e1f26', '#e62e2d'],
     pre_shot_sec: 1.4,
@@ -57,8 +57,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'B&W impact frames, PiP portals, chroma hits & rapid beat cuts',
     framing: 'fill',
     framing_label: 'Full 9:16 action crop',
-    grade_summary: 'Vibrant saturation · neon glow · 2-frame B&W impact',
-    pace_summary: '0.85s tension → 0.45s rapid beat & impact cuts',
+    grade_summary: 'Vibrant saturation, neon glow, 2-frame B&W impact',
+    pace_summary: '0.85s tension to 0.45s rapid beat & impact cuts',
     caption_style_label: 'Rapid cyan-glow kinetic impact phrases',
     swatch: ['#0c152e', '#78dcff', '#ff6ad5'],
     pre_shot_sec: 0.85,
@@ -73,8 +73,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Chained PiP portals, mirror whips, zoom-blur & fluid spins',
     framing: 'fill',
     framing_label: 'Full 9:16 seamless crop',
-    grade_summary: 'Clean filmic warmth · heavy motion blur',
-    pace_summary: '1.4s glide → 0.70s fluid match-flow transitions',
+    grade_summary: 'Clean filmic warmth, heavy motion blur',
+    pace_summary: '1.4s glide to 0.70s fluid match-flow transitions',
     caption_style_label: 'Word-by-word clean kinetic reveal',
     swatch: ['#1d1610', '#305248', '#ffcc66'],
     pre_shot_sec: 1.4,
@@ -89,8 +89,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Dreamy halation, blur-fit, soft PiP portals & word-pop lyrics',
     framing: 'blur_fit',
     framing_label: 'Widescreen over soft blurred backdrop',
-    grade_summary: 'Lifted pastel blacks · dreamy bloom · 35mm grain',
-    pace_summary: '2.0s holds → 1.15s glowing dissolves & soft PiP',
+    grade_summary: 'Lifted pastel blacks, dreamy bloom, 35mm grain',
+    pace_summary: '2.0s holds to 1.15s glowing dissolves & soft PiP',
     caption_style_label: 'Soft serif word-by-word lyric pill',
     swatch: ['#1d1624', '#705d82', '#ffb6c1'],
     pre_shot_sec: 2.0,
@@ -105,8 +105,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Every-beat zoom punches, PiP bursts, RGB split & flash strobes',
     framing: 'fill',
     framing_label: 'Full 9:16 dynamic crop',
-    grade_summary: 'Punchy contrast · vivid color · RGB split',
-    pace_summary: '0.85s build → 0.45s high-energy beat punches',
+    grade_summary: 'Punchy contrast, vivid color, RGB split',
+    pace_summary: '0.85s build to 0.45s high-energy beat punches',
     caption_style_label: 'Rapid yellow IMPACT pop words',
     swatch: ['#1f0c06', '#7a1d32', '#ffe600'],
     pre_shot_sec: 0.85,
@@ -121,8 +121,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Crushed blacks, mirror-whip stings, zoom-blur & drop shatter',
     framing: 'cinema_bars',
     framing_label: '21:9 dark bars + heavy vignette',
-    grade_summary: 'Desaturated cold rust/teal · deep crushed shadows',
-    pace_summary: '1.8s eerie hold → 0.50s strobe & glitch shatter',
+    grade_summary: 'Desaturated cold rust/teal, deep crushed shadows',
+    pace_summary: '1.8s eerie hold to 0.50s strobe & glitch shatter',
     caption_style_label: 'Atmospheric crimson hook (optional warning)',
     swatch: ['#050607', '#232a28', '#dc1e1e'],
     pre_shot_sec: 1.8,
@@ -137,8 +137,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Fast-changing animated cuts, floating inset cards & rapid pop captions',
     framing: 'fill',
     framing_label: 'Full 9:16 portrait crop',
-    grade_summary: 'Natural vivid contrast · spring camera life',
-    pace_summary: '1.2s hook → 0.75s animated cuts & popup cards',
+    grade_summary: 'Natural vivid contrast, spring camera life',
+    pace_summary: '1.2s hook to 0.75s animated cuts & popup cards',
     caption_style_label: 'Rapid glowing center pop-phrases + premise tag',
     swatch: ['#121622', '#35496e', '#b078ff'],
     pre_shot_sec: 1.2,
@@ -153,8 +153,8 @@ export const FALLBACK_STYLES: EditStyle[] = [
     tagline: 'Chaotic pop-in cards, PiP zooms, tilt snaps & rapid IMPACT pops',
     framing: 'fill',
     framing_label: 'Full 9:16 punch crop',
-    grade_summary: 'High saturation · sharp contrast · zero dead air',
-    pace_summary: '0.75s → 0.42s chaotic punches & card pop-ins',
+    grade_summary: 'High saturation, sharp contrast, zero dead air',
+    pace_summary: '0.75s to 0.42s chaotic punches & card pop-ins',
     caption_style_label: 'Rapid yellow IMPACT pop words',
     swatch: ['#112109', '#3b5c1c', '#ffff00'],
     pre_shot_sec: 0.75,
@@ -200,7 +200,7 @@ export function StyleGallery({ styles, selected, onSelect, compact = false }: St
             <button
               key={s.id}
               onClick={() => onSelect(active ? null : s.id)}
-              title={`${s.label}: ${s.framing_label} · ${s.pace_summary}`}
+              title={`${s.label}: ${s.framing_label}. ${s.pace_summary}`}
               className={`shrink-0 flex items-center gap-1.5 h-7 pl-1 pr-2.5 rounded-full border text-[11px] cursor-pointer transition-all ${
                 active
                   ? 'bg-[#f0a81c]/15 border-[#f0a81c]/70 text-[#ffd98a]'
@@ -247,7 +247,7 @@ export function StyleGallery({ styles, selected, onSelect, compact = false }: St
               </div>
               <div className="flex items-center justify-between gap-1.5 mt-1.5 pt-1 border-t border-white/5">
                 <span className="text-[9.5px] font-mono text-[#767a84] truncate">
-                  {s.target_sec}s · {s.ramps ? 'ramps' : 'beat-cut'}
+                  {s.target_sec} s, {s.ramps ? 'ramps' : 'beat cuts'}
                 </span>
                 <span className="flex items-center gap-0.5 shrink-0">
                   {(s.swatch ?? []).map((hex, i) => (

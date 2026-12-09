@@ -448,6 +448,39 @@ fn build_brief(ctx: &BriefContext, state: &BriefState, message: &str) -> Brief {
     Brief { footage: FootageBrief { extra_sources: extra, query }, text, brand, music, notes, questions_asked: state.asked.len() }
 }
 
+/// The reply that starts a build: what was locked, in plain sentences, and what was decided without asking.
+pub fn reply_for(brief: &Brief) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut footage = "your clips".to_string();
+    if !brief.footage.extra_sources.is_empty() {
+        let names: Vec<&str> = brief.footage.extra_sources.iter().map(|k| k.label()).collect();
+        footage = format!("your clips, plus {}", names.join(" and "));
+    }
+    parts.push(format!("Footage comes from {footage}."));
+    parts.push(match (&brief.text.mode, brief.text.lines.len()) {
+        (TextMode::None, _) => "No on-screen text.".to_string(),
+        (TextMode::Own, 0) => "On-screen text is on, with no words yet.".to_string(),
+        (TextMode::Own, n) => format!("On-screen text uses your {n} line{} in the reference's style.", if n == 1 { "" } else { "s" }),
+    });
+    parts.push(match &brief.brand {
+        BrandBrief::None => "No watermark.".to_string(),
+        BrandBrief::BrandFile => "Your watermark from brand.json goes on last.".to_string(),
+        BrandBrief::Handle { handle } => format!("Your handle {handle} goes on last."),
+    });
+    parts.push(match &brief.music {
+        MusicBrief::SameAsReference => "Music and sound effects match the reference.".to_string(),
+        MusicBrief::ReelAudio => "The reference's full track was not found, so the reel's own audio carries the music.".to_string(),
+        MusicBrief::Link { .. } => "Music is the track you linked.".to_string(),
+        MusicBrief::File { .. } => "Music is the file you attached.".to_string(),
+    });
+    let mut s = format!("Building your edit now. {}", parts.join(" "));
+    for n in &brief.notes {
+        s.push(' ');
+        s.push_str(n);
+    }
+    s
+}
+
 /// One turn of the brief. `answers` are the question card answers from this turn. `message` is the user's text.
 pub fn advance(ctx: &BriefContext, state: &BriefState, answers: &BTreeMap<String, Vec<String>>, message: &str, auto_build: bool) -> (BriefState, Step) {
     let mut st = state.clone();
@@ -514,6 +547,32 @@ mod tests {
             Step::Ask { questions, .. } => questions.iter().map(|q| q.id.clone()).collect(),
             _ => vec![],
         }
+    }
+
+    fn locked(c: &BriefContext, msg: &str) -> Brief {
+        match advance(c, &BriefState::default(), &BTreeMap::new(), msg, true).1 {
+            Step::Ready { brief } => brief,
+            other => panic!("expected a ready brief, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_build_reply_says_what_was_locked_without_dashes() {
+        let mut c = ctx();
+        c.dna = dna(20.0, 3, 0.8, true);
+        let reply = reply_for(&locked(&c, "use \"NEVER AGAIN\" and @maya.cuts"));
+        assert!(reply.starts_with("Building your edit now."), "{reply}");
+        assert!(reply.contains("1 line"), "the quoted words are counted: {reply}");
+        assert!(reply.contains("reference"), "the default music line names the reference: {reply}");
+        assert!(!reply.contains('\u{2014}') && !reply.contains('\u{2013}'), "no dashes: {reply}");
+    }
+
+    #[test]
+    fn the_build_reply_names_a_watermark_from_brand_json() {
+        let mut c = ctx();
+        c.brand_configured = true;
+        let reply = reply_for(&locked(&c, "just build it"));
+        assert!(reply.contains("brand.json"), "{reply}");
     }
 
     #[test]

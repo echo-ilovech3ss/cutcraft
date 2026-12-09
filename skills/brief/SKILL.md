@@ -34,4 +34,6 @@ The interactive part of a reference edit. It collects only what code cannot know
 - `backend/src/brief/mod.rs`: `advance(context, state, answers, message, auto_build)` is a pure function. The client holds `BriefState` between turns. The questions use the existing `DirectorQuestion` shape, so the question cards in `frontend/src/components/BlueprintCard.tsx` render them.
 - Route: `POST /api/references/{id}/brief` with `{message, answers, state, auto_build, local_files, music_url}`. It returns `{state, step}` where `step.kind` is `ask`, `ready` or `blocked`.
 - "Just build it" (or `auto_build`) fills every open question with its recommended option.
-- Status: implemented and tested. The chat window that drives it arrives with the OpenCode chat phase. The older director turn (`run_director_turn`) still asks its own questions for non-reference edits.
+- Chat: when a thread has a reference with Edit DNA, `post_thread_message` calls `advance` instead of the director turn. `ask` becomes question cards, `blocked` becomes a reply that says what to add, and `ready` starts the edit job and clears the brief state. The thread keeps `brief_state` between turns. A thread without a reference keeps the older director turn (`run_director_turn`).
+- The cards are `QuestionCardGroup` in `frontend/src/components/BlueprintCard.tsx`. The extra field under them takes words in quotation marks, an `@handle` or a music link, which `advance` reads from the message.
+- Status: implemented and tested.

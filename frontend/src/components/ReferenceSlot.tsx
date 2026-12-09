@@ -38,7 +38,7 @@ function fmtShot(sec: number): string {
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="min-w-0" title={hint}>
-      <div className="text-[9px] uppercase tracking-wide text-[#6b6f78]">{label}</div>
+      <div className="text-[10px] text-[#6b6f78]">{label}</div>
       <div className="font-mono text-[11.5px] text-[#ecebe7] tabular-nums truncate">{value}</div>
     </div>
   );
@@ -81,7 +81,7 @@ function ReadyCard({ reference, onRemove }: { reference: ReferenceRecord; onRemo
   const label = reference.title?.trim() || reference.source_url || reference.path?.split('/').pop() || 'Reference';
   const [stripFailed, setStripFailed] = useState(false);
   return (
-    <div className="rounded-xl border border-[#f0a81c]/35 bg-[#16181c] p-2.5 space-y-2 text-[11px] cc-fade-in">
+    <div className="rounded-xl border border-[#f0a81c]/35 bg-[#16181c] p-2.5 space-y-2 text-[11px]">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Clapperboard className="w-3.5 h-3.5 text-[#f0a81c] shrink-0" />
@@ -185,7 +185,7 @@ export function ReferenceSlot({
 
   if (reference?.status === 'failed') {
     return (
-      <div className="rounded-lg border border-[#e5484d]/40 bg-[#1b1416] p-2 text-[11px] space-y-1 cc-fade-in">
+      <div className="rounded-lg border border-[#e5484d]/40 bg-[#1b1416] p-2 text-[11px] space-y-1">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[#ff8a8e] min-w-0">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -208,7 +208,7 @@ export function ReferenceSlot({
   if (reference || registering) {
     const stage = reference ? STAGE_LABEL[reference.status] : 'Registering the reference';
     return (
-      <div className="rounded-lg border border-[#2B2E33] bg-[#16181c] p-2 flex items-center gap-2 text-[11px] cc-fade-in">
+      <div className="rounded-lg border border-[#2B2E33] bg-[#16181c] p-2 flex items-center gap-2 text-[11px]">
         <Loader2 className="w-3.5 h-3.5 text-[#f0a81c] animate-spin shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="text-[#ecebe7]">{stage}</div>

@@ -306,6 +306,9 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                       <option value="agy_cli">Antigravity CLI (agy -p)</option>
                       <option value="claude_cli">Claude Code CLI (claude -p)</option>
                       <option value="gemini_cli">Gemini CLI (gemini -p)</option>
+                      <option value="opencode_cli">
+                        OpenCode CLI (opencode run, any provider you set up in OpenCode)
+                      </option>
                       <option value="openai_compatible">
                         OpenAI-compatible HTTP (OpenAI, OpenRouter, DeepSeek, Local, Proxy)
                       </option>
@@ -318,7 +321,7 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
 
                 {selectedModel.provider_kind !== 'deterministic' && (
                   <>
-                    {!['agy_cli', 'claude_cli', 'gemini_cli'].includes(
+                    {!['agy_cli', 'claude_cli', 'gemini_cli', 'opencode_cli'].includes(
                       selectedModel.provider_kind
                     ) ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -362,7 +365,15 @@ export function SettingsModal({ open, config, onClose, onSave }: SettingsModalPr
                       </div>
                     ) : (
                       <div className="px-3 py-2 rounded-[3px] bg-[#141517] border border-[#2B2E33] text-[11px] text-[#93979F]">
-                        Runs headless via your local CLI subscription (zero separate API key needed). Click <strong className="text-[#E8E6E1]">Test connection</strong> below to verify login & log usage.
+                        {selectedModel.provider_kind === 'opencode_cli' ? (
+                          <>
+                            Runs <code className="font-mono text-[#E8E6E1]">opencode run</code> with the providers you already set up in OpenCode (DeepSeek, GPT-OSS, or any open model). Choose <strong className="text-[#E8E6E1]">Fetch available models</strong> to list them, pick one, then <strong className="text-[#E8E6E1]">Test connection</strong>. Leave the model on default to use OpenCode&apos;s own choice.
+                          </>
+                        ) : (
+                          <>
+                            Runs headless via your local CLI subscription (zero separate API key needed). Click <strong className="text-[#E8E6E1]">Test connection</strong> below to verify login & log usage.
+                          </>
+                        )}
                       </div>
                     )}
 

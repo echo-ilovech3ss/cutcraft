@@ -57,8 +57,8 @@ export function TimelineDeck({
           <span className="font-medium text-[#E8E6E1]">Timeline</span>
           {timeline ? (
             <span className="font-mono text-[11px] text-[#93979F] tabular-nums">
-              {timeline.video_tracks.reduce((a, t) => a + t.clips.length, 0)} video clips ·{' '}
-              {timeline.markers.length} markers · {timeline.captions.length} captions
+              {timeline.video_tracks.reduce((a, t) => a + t.clips.length, 0)} video clips,{' '}
+              {timeline.markers.length} markers, {timeline.captions.length} captions
             </span>
           ) : (
             <span className="text-[11px] text-[#666B73]">

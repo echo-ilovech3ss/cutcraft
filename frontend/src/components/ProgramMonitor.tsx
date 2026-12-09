@@ -12,8 +12,6 @@ import {
   Upload,
   Clapperboard,
   Film,
-  Scissors,
-  Layers,
 } from 'lucide-react';
 import { api, formatTimecode } from '../api';
 import type { EditBlueprint, EditStyle, JobState } from '../types';
@@ -152,15 +150,13 @@ export function ProgramMonitor({
       {/* Main Monitor Viewport */}
       <div className="flex-1 min-h-0 relative flex flex-col items-center justify-center p-4 overflow-hidden monitor-grid">
         {!activeJob ? (
-          <div className="w-full max-w-[660px] flex flex-col gap-5 cc-fade-in overflow-y-auto max-h-full py-2">
+          <div className="w-full max-w-[660px] flex flex-col gap-5 overflow-y-auto max-h-full py-2">
             <div>
-              <p className="text-[10.5px] uppercase tracking-[0.2em] text-[#f0a81c] mb-2 font-medium">
-                Setup less · Create more
-              </p>
-              <h1 className="cc-hero-title text-[34px] leading-[1.04]">What are we making today?</h1>
-              <p className="text-[13px] text-[#a2a5ad] mt-2 max-w-[520px] leading-relaxed">
-                Pull scenes straight from MovieBox, drop your own clips, or paste a link. Pick a style and CutCraft cuts it
-                on the beat with motion-blurred, velocity-matched transitions that just flow.
+              <h1 className="cc-hero-title text-[28px] leading-[1.1]">Start from a reference reel</h1>
+              <p className="text-[13px] text-[#a2a5ad] mt-2 max-w-[560px] leading-relaxed">
+                Put a reel in the reference slot of the Director panel. CutCraft reads its cuts, effects, grade, text
+                and music, then rebuilds that edit from your own clips. Without a reference, choose a style below and it
+                cuts your clips on the beat.
               </p>
             </div>
 
@@ -194,34 +190,32 @@ export function ProgramMonitor({
               </button>
               <span className="text-[11.5px] text-[#8d9099]">
                 {attachedCount > 0
-                  ? `${attachedCount} clip${attachedCount > 1 ? 's' : ''} ready — hit Edit in the Director panel →`
-                  : 'grab highlights from any movie or episode'}
+                  ? `${attachedCount} clip${attachedCount > 1 ? 's' : ''} ready. Send a message in the Director panel to start.`
+                  : 'You can also grab highlights from any movie or episode.'}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <ul className="text-[12px] text-[#a2a5ad] space-y-1">
               {[
-                { slash: '/reel-recreate', label: 'Recreate a reel', icon: Film, text: 'Recreate the vibe of this reel: ' },
-                { slash: '/smart-clean', label: 'Clean dead air', icon: Scissors, text: 'Remove silences and add punch-in jump cuts' },
-                { slash: '/horror-edit', label: 'Horror edit (legacy)', icon: Layers, text: 'Cut a tense dark horror edit with dread buildup and stings: ' },
+                { slash: '/reel-recreate', label: 'Recreate the vibe of a reel', text: 'Recreate the vibe of this reel: ' },
+                { slash: '/smart-clean', label: 'Remove dead air and add punch-in jump cuts', text: 'Remove silences and add punch-in jump cuts' },
+                { slash: '/horror-edit', label: 'Cut a dark horror edit (older style)', text: 'Cut a tense dark horror edit with dread buildup and stings: ' },
               ].map((q) => (
-                <button
-                  key={q.slash}
-                  onClick={() => onQuickStart(q.slash, q.text)}
-                  className="text-left px-3 py-2 rounded-lg border border-[#24262b] hover:border-[#3a3d44] bg-[#131417] hover:bg-[#18191d] cursor-pointer transition-colors"
-                >
-                  <div className="flex items-center justify-between">
-                    <q.icon className="w-3.5 h-3.5 text-[#8d9099]" />
-                    <span className="font-mono text-[9.5px] text-[#6b6f78]">{q.slash}</span>
-                  </div>
-                  <p className="text-[11.5px] font-medium text-[#d6d4cf] mt-1">{q.label}</p>
-                </button>
+                <li key={q.slash}>
+                  <button
+                    onClick={() => onQuickStart(q.slash, q.text)}
+                    className="text-left hover:text-[#ecebe7] cursor-pointer transition-colors"
+                  >
+                    <span className="font-mono text-[#6b6f78] mr-2">{q.slash}</span>
+                    {q.label}
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         ) : isRunning ? (
           /* Live Rust + AI Pipeline Execution Readout */
-          <div className="w-full max-w-2xl cc-surface rounded-2xl p-5 cc-fade-in">
+          <div className="w-full max-w-2xl cc-surface rounded-2xl p-5">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <Loader2 className="w-4 h-4 text-[#E5A00D] animate-spin" />
@@ -230,7 +224,7 @@ export function ProgramMonitor({
                 </span>
               </div>
               <span className="font-mono text-xs text-[#93979F] tabular-nums">
-                {doneSteps}/{totalSteps} steps · {totalSteps - doneSteps} left · {activeJob.elapsed_sec.toFixed(1)}s
+                {doneSteps} of {totalSteps} steps done, {activeJob.elapsed_sec.toFixed(1)} s
               </span>
             </div>
             <div className="h-1.5 rounded-full bg-[#24262b] overflow-hidden mb-4">
@@ -248,52 +242,43 @@ export function ProgramMonitor({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {activeJob.steps.map((st, idx) => (
-                <div
+            <ol className="divide-y divide-[#24262b] text-xs">
+              {activeJob.steps.map((st) => (
+                <li
                   key={st.id}
-                  className={`px-2.5 py-2 rounded-lg border text-xs ${
-                    st.status === 'working'
-                      ? 'bg-[#E5A00D]/10 border-[#E5A00D]/50 text-[#E8E6E1]'
-                      : st.status === 'done'
-                        ? 'bg-[#141517] border-[#3F7D58]/50 text-[#C8C7C2]'
-                        : st.status === 'failed'
-                          ? 'bg-[#E06C75]/10 border-[#E06C75]/50 text-[#F3B3B8]'
-                          : 'bg-[#141517] border-[#2B2E33] text-[#666B73]'
+                  className={`py-2 flex items-start gap-3 ${
+                    st.status === 'waiting' ? 'text-[#666B73]' : st.status === 'failed' ? 'text-[#F3B3B8]' : 'text-[#E8E6E1]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-mono text-[10px] text-[#666B73]">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
+                  <span className="w-4 h-4 mt-0.5 shrink-0 flex items-center justify-center">
                     {st.status === 'done' ? (
-                      <Check className="w-3 h-3 text-[#5DC284]" />
+                      <Check className="w-3.5 h-3.5 text-[#5DC284]" />
                     ) : st.status === 'working' ? (
-                      <Loader2 className="w-3 h-3 text-[#E5A00D] animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 text-[#E5A00D] animate-spin" />
                     ) : st.status === 'failed' ? (
-                      <AlertCircle className="w-3 h-3 text-[#E06C75]" />
+                      <AlertCircle className="w-3.5 h-3.5 text-[#E06C75]" />
                     ) : null}
-                  </div>
-                  <p className="font-medium truncate">{st.label}</p>
-                  {st.detail && (
-                    <p className="text-[10.5px] text-[#93979F] truncate mt-0.5" title={st.detail}>
-                      {st.detail}
-                    </p>
-                  )}
-                  <div className="mt-1.5 h-[3px] rounded-full bg-[#24262b] overflow-hidden">
-                    {st.status === 'working' ? (
-                      st.progress_pct > 2 ? (
-                        <div className="h-full cc-progress" style={{ width: `${st.progress_pct}%` }} />
-                      ) : (
-                        <div className="h-full w-full cc-progress-indeterminate" />
-                      )
-                    ) : st.status === 'done' ? (
-                      <div className="h-full w-full bg-[#5dd39e]/70" />
-                    ) : null}
-                  </div>
-                </div>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{st.label}</span>
+                    {st.detail && (
+                      <span className="block text-[11px] text-[#93979F] truncate" title={st.detail}>
+                        {st.detail}
+                      </span>
+                    )}
+                    {st.status === 'working' && (
+                      <span className="block mt-1.5 h-[3px] rounded-full bg-[#24262b] overflow-hidden">
+                        {st.progress_pct > 2 ? (
+                          <span className="block h-full cc-progress" style={{ width: `${st.progress_pct}%` }} />
+                        ) : (
+                          <span className="block h-full w-full cc-progress-indeterminate" />
+                        )}
+                      </span>
+                    )}
+                  </span>
+                </li>
               ))}
-            </div>
+            </ol>
           </div>
         ) : activeJob.status === 'failed' ? (
           <div className="max-w-lg bg-[#181A1D] border border-[#E06C75]/50 rounded-[3px] p-4">
@@ -321,7 +306,7 @@ export function ProgramMonitor({
                     onPlay={() => setPlaying(true)}
                     onPause={() => setPlaying(false)}
                     onClick={togglePlay}
-                    className="w-full h-full object-contain bg-black cursor-pointer cc-fade-in"
+                    className="w-full h-full object-contain bg-black cursor-pointer"
                   />
                   {!playing && (
                     <button

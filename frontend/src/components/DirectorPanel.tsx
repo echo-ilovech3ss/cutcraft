@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowUp,
   Paperclip,
   X,
   Link2,
   Sliders,
   MessageSquare,
-  Sparkles,
   Loader2,
   Music2,
   Timer,
@@ -202,10 +200,15 @@ export function DirectorPanel({
     }
   };
 
-  const directorNotes =
-    typeof activeJob?.analysis_summary?.director_notes === 'string'
-      ? activeJob.analysis_summary.director_notes
-      : null;
+  const summary = activeJob?.analysis_summary ?? null;
+  const directorNotes = typeof summary?.director_notes === 'string' ? summary.director_notes : null;
+  // A reference edit reports how closely the render matches the reference, and what was decided on the way.
+  const isDnaEdit = summary?.pipeline === 'edit_dna';
+  const fidelitySummary = typeof summary?.fidelity_summary === 'string' ? summary.fidelity_summary : null;
+  const matchedReference = summary?.matched_reference === true;
+  const editNotes = Array.isArray(summary?.notes)
+    ? (summary.notes as unknown[]).filter((n): n is string => typeof n === 'string' && n.trim() !== '')
+    : [];
 
   const threadMessages = activeThread?.messages ?? [];
   const canSend =
@@ -383,7 +386,7 @@ export function DirectorPanel({
                 {selectedItem.caption.text}
               </p>
               <div className="font-mono text-[11px] text-[#93979F] tabular-nums">
-                {formatTimecode(selectedItem.caption.start_sec)} —{' '}
+                {formatTimecode(selectedItem.caption.start_sec)} to{' '}
                 {formatTimecode(selectedItem.caption.end_sec)}
               </div>
             </div>
@@ -412,7 +415,7 @@ export function DirectorPanel({
             {threadMessages.length > 0 ? (
               <>
                 {threadMessages.map((m) => (
-                  <div key={m.id} className="space-y-2 cc-fade-in">
+                  <div key={m.id} className="space-y-2">
                     {m.role === 'user' ? (
                       <div className="ml-6 rounded-xl bg-[#1f2229] border border-[#2f333d] px-3 py-2 text-[#ecebe7]">
                         <p className="leading-relaxed break-words">{m.text}</p>
@@ -431,10 +434,7 @@ export function DirectorPanel({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <div className="flex items-center gap-1.5 text-[10.5px] text-[#93979F]">
-                          <Sparkles className="w-3 h-3 text-[#E5A00D]" />
-                          <span className="font-medium text-[#ffd98a]">Director</span>
-                        </div>
+                        <p className="text-[10.5px] font-medium text-[#ffd98a]">Director</p>
                         <div className="text-[#E8E6E1] leading-relaxed pl-0.5">
                           <RichText text={m.text} />
                         </div>
@@ -462,16 +462,16 @@ export function DirectorPanel({
                 ))}
 
                 {submitting && (
-                  <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#191b20] border border-[#2a2c31] text-[11px] text-[#b4b7bf] cc-fade-in">
+                  <div className="flex items-center gap-2 text-[11px] text-[#b4b7bf]">
                     <Loader2 className="w-3.5 h-3.5 text-[#f0a81c] animate-spin shrink-0" />
-                    <span>Director is analyzing clips & preparing your options…</span>
+                    <span>Reading the reference and your clips.</span>
                   </div>
                 )}
 
                 {activeJob && (
                   <div className="space-y-2 pt-1">
                     {activeJob.status === 'running' && (
-                      <div className="rounded-xl border border-[#f0a81c]/35 bg-[#1b1c20] p-2.5 text-[11px] text-[#d6d4cf] flex items-center gap-2">
+                      <div className="text-[11px] text-[#d6d4cf] flex items-center gap-2">
                         <Loader2 className="w-3.5 h-3.5 text-[#f0a81c] animate-spin shrink-0" />
                         <span className="truncate">
                           {activeJob.steps.find((s) => s.status === 'working')?.label ?? 'Rendering…'}
@@ -480,13 +480,28 @@ export function DirectorPanel({
                     )}
 
                     {activeJob.status === 'completed' && activeJob.exports?.preview_video && (
-                      <div className="rounded-xl border border-[#5dd39e]/35 bg-[#5dd39e]/[0.06] p-3 space-y-2.5 cc-fade-in">
+                      <div className="border-t border-[#2a2c31] pt-3 space-y-2.5">
                         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#bdf0d6]">
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Completed — your edit is ready</span>
+                          <span>Your edit is ready</span>
                         </div>
                         {directorNotes && (
                           <p className="text-[11px] text-[#c8c7c2] leading-relaxed">{directorNotes}</p>
+                        )}
+                        {isDnaEdit && fidelitySummary && (
+                          <p className="text-[11px] text-[#c8c7c2] leading-relaxed">
+                            <span className={matchedReference ? 'text-[#8ae6ba]' : 'text-[#f0a81c]'}>
+                              {matchedReference ? 'Matches the reference. ' : 'Close to the reference, not exact. '}
+                            </span>
+                            {fidelitySummary}
+                          </p>
+                        )}
+                        {isDnaEdit && editNotes.length > 0 && (
+                          <ul className="text-[10.5px] text-[#9ea2ab] leading-snug space-y-0.5 list-disc pl-4">
+                            {editNotes.map((n, i) => (
+                              <li key={i}>{n}</li>
+                            ))}
+                          </ul>
                         )}
                         <div className="flex flex-wrap gap-1.5">
                           <a
@@ -508,7 +523,7 @@ export function DirectorPanel({
                             </button>
                           )}
                         </div>
-                        <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
+                        <div className={`flex flex-wrap gap-1 ${isDnaEdit ? 'hidden' : ''}`}>
                           {[
                             { label: 'Faster cuts', text: 'Make the post-drop cuts twice as fast' },
                             { label: 'Dark Psych look', text: 'Switch to Dark Psych / Sigma style' },
@@ -518,7 +533,7 @@ export function DirectorPanel({
                               key={q.label}
                               onClick={() => onSubmit({ overrideText: q.text, autoBuild: true })}
                               disabled={submitting}
-                              className="px-2 py-0.5 rounded-full bg-[#1a1c20] hover:bg-[#25282e] border border-[#2f333a] text-[10px] text-[#b4b7bf] hover:text-[#ecebe7] cursor-pointer"
+                              className="px-2 py-0.5 rounded-md border border-[#2f333a] hover:border-[#4a4e57] text-[10px] text-[#b4b7bf] hover:text-[#ecebe7] cursor-pointer"
                             >
                               {q.label}
                             </button>
@@ -549,9 +564,9 @@ export function DirectorPanel({
               </div>
             ) : (
               <div className="space-y-3 text-[#93979F] leading-relaxed">
-                <p className="text-[#E8E6E1] font-medium text-[13px]">Interactive AI Director</p>
+                <p className="text-[#E8E6E1] font-medium text-[13px]">Director</p>
                 <p>
-                  Attach clips or grab a scene from <span className="text-[#E5A00D]">MovieBox</span>, then tell me what you're going for — or just send <span className="text-[#ecebe7]">"edit this"</span> and I'll ask you quick questions on style, music, and captions before cutting.
+                  Attach your clips or grab a scene from <span className="text-[#E5A00D]">MovieBox</span>, then say what you are going for, or send <span className="text-[#ecebe7]">"edit this"</span>. With a reference reel in the slot above, I ask at most three questions about what the reel cannot tell me, then build the edit from it.
                 </p>
                 {styleObj && (
                   <DraftStylePreview
@@ -636,17 +651,17 @@ export function DirectorPanel({
               className="mb-1.5 flex items-center gap-1 text-[10.5px] text-[#8d9099] hover:text-[#ecebe7] cursor-pointer"
             >
               <ChevronDown className={`w-3 h-3 transition-transform ${advancedOpen ? '' : '-rotate-90'}`} />
-              <span>Music · length · captions</span>
+              <span>Music, length and captions</span>
               {(musicUrl || durationSec || captionsText) && <span className="w-1.5 h-1.5 rounded-full bg-[#f0a81c]" />}
             </button>
             {advancedOpen && (
-              <div className="mb-2 space-y-1.5 cc-fade-in">
+              <div className="mb-2 space-y-1.5">
                 <label className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-[#1C1E21] border border-[#2B2E33] focus-within:border-[#E5A00D]">
                   <Music2 className="w-3 h-3 text-[#8d9099] shrink-0" />
                   <input
                     value={musicUrl}
                     onChange={(e) => onMusicUrlChange(e.target.value)}
-                    placeholder="Song link (YouTube / SoundCloud) — optional"
+                    placeholder="Song link (YouTube or SoundCloud), optional"
                     className="flex-1 min-w-0 bg-transparent text-[11px] text-[#E8E6E1] placeholder-[#5b5f68] focus:outline-none"
                   />
                 </label>
@@ -769,14 +784,12 @@ export function DirectorPanel({
                 >
                   {submitting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  )}
+                  ) : null}
                   <span>
                     {threadMessages.length > 0
                       ? 'Send'
                       : selectedStyle
-                        ? `Edit · ${styleObj?.label ?? selectedStyle}`
+                        ? `Edit with ${styleObj?.label ?? selectedStyle}`
                         : 'Send'}
                   </span>
                 </button>

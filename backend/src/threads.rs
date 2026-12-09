@@ -120,6 +120,9 @@ pub struct DirectorThread {
     pub active_job_id: Option<String>,
     #[serde(default)]
     pub latest_blueprint: Option<EditBlueprint>,
+    /// Where the brief for a reference edit stands: the answers so far and the questions already asked.
+    #[serde(default)]
+    pub brief_state: Option<crate::brief::BriefState>,
     #[serde(default)]
     pub messages: Vec<ThreadMessage>,
 }
@@ -221,6 +224,7 @@ impl ThreadStore {
             reference_id: None,
             active_job_id: None,
             latest_blueprint: None,
+            brief_state: None,
             messages: Vec::new(),
         };
         self.save_thread(&th).await;

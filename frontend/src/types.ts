@@ -7,6 +7,7 @@ export type ProviderKind =
   | 'agy_cli'
   | 'claude_cli'
   | 'gemini_cli'
+  | 'opencode_cli'
   | 'openai_compatible'
   | 'anthropic'
   | 'gemini'

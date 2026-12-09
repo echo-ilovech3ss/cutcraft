@@ -461,6 +461,7 @@ async fn spawn_cutcraft_job(
         job_tx: state.job_tx.clone(),
         config: cfg,
         usage: state.usage.clone(),
+        sourcer: if reference.is_some() { Some(Arc::new(build_sourcer(state, &req.local_files).await)) } else { None },
         reference,
         knowledge: Arc::new(agent::prompts::PromptKnowledge::from_skills(&skills_snapshot)),
     };
@@ -745,6 +746,25 @@ async fn reference_brief(
     Ok(Json(serde_json::json!({ "state": next, "step": step })))
 }
 
+/// The clip sources for a reference edit: the user's library and the attached files, MovieBox, and stock.
+async fn build_sourcer(state: &AppState, local_files: &[String]) -> sourcing::ClipSourcer {
+    let mut probes = Vec::new();
+    for f in local_files {
+        let p = PathBuf::from(f);
+        if p.is_file() {
+            if let Ok(pr) = pipeline::downloader::probe_media(&p).await {
+                if pr.width > 0 {
+                    probes.push(pr);
+                }
+            }
+        }
+    }
+    let items = state.library.list().await;
+    let user = sourcing::user::UserLibrarySource::new().with_library(&items).with_probes(&probes);
+    let live = sourcing::moviebox::LiveMovieBox { client: state.moviebox.clone(), library: state.library.clone(), http: state.http.clone() };
+    sourcing::default_sourcer(user, Some(Box::new(live)))
+}
+
 #[derive(Deserialize)]
 struct PoolRequest {
     brief: brief::Brief,
@@ -760,21 +780,7 @@ async fn reference_pool(
     Json(req): Json<PoolRequest>,
 ) -> Result<Json<sourcing::Pool>, StatusCode> {
     let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
-    let mut probes = Vec::new();
-    for f in &req.local_files {
-        let p = PathBuf::from(f);
-        if p.is_file() {
-            if let Ok(pr) = pipeline::downloader::probe_media(&p).await {
-                if pr.width > 0 {
-                    probes.push(pr);
-                }
-            }
-        }
-    }
-    let items = state.library.list().await;
-    let user = sourcing::user::UserLibrarySource::new().with_library(&items).with_probes(&probes);
-    let live = sourcing::moviebox::LiveMovieBox { client: state.moviebox.clone(), library: state.library.clone(), http: state.http.clone() };
-    let sourcer = sourcing::default_sourcer(user, Some(Box::new(live)));
+    let sourcer = build_sourcer(&state, &req.local_files).await;
     let duration = rec.probe.as_ref().map(|p| p.duration_sec).unwrap_or(0.0);
     let plan = sourcing::SourcingPlan {
         chosen: req.brief.footage.extra_sources.clone(),
@@ -965,6 +971,91 @@ struct ThreadTurnResponse {
     job: Option<JobState>,
 }
 
+/// True when the message asks to re-render a finished edit at full size.
+fn wants_final_render(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ["render final", "final render", "full quality", "full size", "full resolution", "1080p", "export final", "render it in full"]
+        .iter()
+        .any(|k| t.contains(k))
+}
+
+/// One turn of a thread that has a reference with Edit DNA. The brief decides what happens: more questions,
+/// a refusal that says what to add, or a locked brief that starts the edit job.
+async fn reference_turn(
+    state: &AppState,
+    thread: &mut threads::DirectorThread,
+    req: &threads::ThreadMessageRequest,
+    rec: &reference::ReferenceRecord,
+    user_summary: &str,
+    spawned: &mut Option<JobState>,
+) -> Result<agent::runtime::DirectorTurnOutcome, (StatusCode, String)> {
+    use agent::runtime::DirectorTurnOutcome as Out;
+
+    // a finished edit and a request for the full-size render
+    if let Some(jid) = thread.active_job_id.clone() {
+        let done = state.jobs.read().await.get(&jid).map(|j| j.status == JobStatus::Completed).unwrap_or(false);
+        if done && wants_final_render(&req.text) {
+            return Ok(Out::RenderFinal { reply: "Rendering the full-size version with the same edit.".into() });
+        }
+    }
+
+    let brief_req = BriefRequest {
+        message: req.text.clone(),
+        answers: Default::default(),
+        state: Default::default(),
+        auto_build: false,
+        local_files: thread.local_files.clone(),
+        music_url: thread.music_url.clone(),
+    };
+    let ctx = brief_context(state, rec, &brief_req).await;
+    let answers: std::collections::BTreeMap<String, Vec<String>> = req.answers.clone().map(|m| m.into_iter().collect()).unwrap_or_default();
+    let before = thread.brief_state.clone().unwrap_or_default();
+    let (next, step) = brief::advance(&ctx, &before, &answers, &req.text, req.auto_build);
+    match step {
+        brief::Step::Ask { reply, questions } => {
+            thread.brief_state = Some(next);
+            Ok(Out::Ask { reply, questions })
+        }
+        brief::Step::Blocked { reply } => {
+            thread.brief_state = Some(next);
+            Ok(Out::Chat { reply })
+        }
+        brief::Step::Ready { brief } => {
+            let skills_list = state.skills.read().await.clone();
+            let skill = skills_list
+                .iter()
+                .find(|s| s.builtin_pipeline.as_deref() == Some("reference-edit"))
+                .cloned()
+                .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Reference edit skill missing".to_string()))?;
+            let mut opts = serde_json::Map::new();
+            opts.insert("reference_id".into(), serde_json::json!(rec.id));
+            opts.insert("brief".into(), serde_json::to_value(&brief).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?);
+            opts.insert("quality".into(), serde_json::json!("preview"));
+            if let Some(d) = thread.duration_sec {
+                opts.insert("duration_sec".into(), serde_json::json!(d));
+            }
+            if let Some(m) = &thread.music_url {
+                opts.insert("music_url".into(), serde_json::json!(m));
+            }
+            let reply = brief::reply_for(&brief);
+            let job_req = ChatRunRequest {
+                message: user_summary.to_string(),
+                skill_id: Some(skill.id.clone()),
+                model: req.model.clone(),
+                media_urls: thread.media_urls.clone(),
+                local_files: thread.local_files.clone(),
+                options: opts.into_iter().collect(),
+            };
+            let job = spawn_cutcraft_job(state, skill, job_req, reply.clone(), None).await;
+            thread.active_job_id = Some(job.id.clone());
+            // the next message starts a new brief
+            thread.brief_state = None;
+            *spawned = Some(job);
+            Ok(Out::Chat { reply })
+        }
+    }
+}
+
 async fn post_thread_message(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
@@ -1069,20 +1160,25 @@ async fn post_thread_message(
         job_id: None,
     });
 
-    let media = threads::inspect_media(&thread.local_files).await;
-    let cfg = state.config.read().await.clone();
-    let knowledge = agent::prompts::PromptKnowledge::from_skills(&state.skills.read().await);
-    let outcome = agent::runtime::run_director_turn(
-        &thread,
-        &req,
-        &media,
-        &knowledge,
-        &cfg,
-        Some(&state.usage),
-    )
-    .await;
-
     let mut spawned_job: Option<JobState> = None;
+    // A reference with Edit DNA is edited through the brief. The reference answers most questions, so the
+    // chat asks at most three, then builds. A thread without one keeps the director conversation.
+    let ref_rec = match &thread.reference_id {
+        Some(rid) => state
+            .references
+            .get(rid)
+            .await
+            .filter(|r| r.status == reference::ReferenceStatus::Ready && r.dna_path.is_some()),
+        None => None,
+    };
+    let outcome = if let Some(rec) = &ref_rec {
+        reference_turn(&state, &mut thread, &req, rec, &user_summary, &mut spawned_job).await?
+    } else {
+        let media = threads::inspect_media(&thread.local_files).await;
+        let cfg = state.config.read().await.clone();
+        let knowledge = agent::prompts::PromptKnowledge::from_skills(&state.skills.read().await);
+        agent::runtime::run_director_turn(&thread, &req, &media, &knowledge, &cfg, Some(&state.usage)).await
+    };
 
     match outcome {
         agent::runtime::DirectorTurnOutcome::Ask { reply, questions } => {
@@ -1204,6 +1300,15 @@ async fn post_thread_message(
         }
     }
 
+    // A brief turn that started a job links it from the reply.
+    if let Some(j) = &spawned_job {
+        if let Some(m) = thread.messages.last_mut() {
+            if m.role == "assistant" && m.job_id.is_none() {
+                m.job_id = Some(j.id.clone());
+            }
+        }
+    }
+
     thread.updated_at = Utc::now();
     state.threads.save_thread(&thread).await;
     Ok(Json(ThreadTurnResponse {
@@ -1285,6 +1390,14 @@ async fn handle_premiere_ws(socket: WebSocket, bridge: PremiereBridge) {
 mod tests {
     use super::*;
     use crate::models::{MotionTransform, ScalarKeyframe, TimelineIR, Track, ClipItem, MediaAsset, MediaType, TimelineMarker};
+
+    #[test]
+    fn a_request_for_the_full_size_render_is_recognised() {
+        assert!(wants_final_render("Render final please"));
+        assert!(wants_final_render("can you export it in 1080p"));
+        assert!(wants_final_render("full quality version"));
+        assert!(!wants_final_render("make the cuts faster"));
+    }
 
     #[test]
     fn test_fcp7_xml_ticks_dedup_and_keyframes() {

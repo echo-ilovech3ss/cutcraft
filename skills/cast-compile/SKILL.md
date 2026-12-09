@@ -26,8 +26,10 @@ Turns Edit DNA plus a clip pool into a timeline.
 
 ## Implementation
 
-- Today: `backend/src/pipeline/edit_planner.rs`, `edit_grammar.rs` and `assembler.rs`, rendered by `backend/scripts/seamless_engine.py` and `beat_fx.py`.
-- Casting: `backend/src/cast/`. `hungarian.rs` solves the assignment (checked against brute force). `mod.rs` scores each window against each slot on length (feasibility, down to half speed), shot size, camera motion, subject, action, emotion and quality, then fills slots so the total score is highest. A window is used once, windows of one file that overlap are not both used, and neighbouring slots avoid one source when scores are close. A slot with no window scoring 0.40 or more stays empty and is reported with its best score.
+- Orchestration: `backend/src/dna/pipeline.rs` runs ingest, casting, soundtrack, compile, the originality check and the fidelity loop. `backend/src/skills/runner.rs` (`run_dna_edit`) calls it for a reference with Edit DNA and reports each step on the job card. A reference without DNA keeps the older length-only edit and the job summary says so.
+- Casting: `backend/src/cast/`. `hungarian.rs` solves the assignment (checked against brute force). `mod.rs` scores each window against each slot on length (feasibility, down to half speed), shot size, camera motion, subject, action, emotion and quality, then fills slots so the total score is highest. A window is used once, windows of one file that overlap are not both used, and neighbouring slots avoid one source when scores are close. A slot with no window scoring 0.40 or more stays empty and is reported with its best score. `cast/windows.rs` turns the clip miner's candidates into casting windows.
 - Labels that perception could not read count as neutral (0.5), so a known good match beats an unknown one.
-- Later: `dna::compile` in `backend/src/dna/` turns the casting into a timeline.
-- The renderer is the seamless engine only. `vfx_compositor.py` is retired.
+- Compile: `backend/src/dna/compile.rs` is deterministic and covered by a golden fixture. The timeline carries `TimelineIR` v2 (`backend/src/dna/ir.rs`). See `docs/compile.md`.
+- Soundtrack: `backend/src/dna/soundtrack.rs` mixes the audio plan into one WAV.
+- Watermark: `data/brand.json` or an `@handle` from the chat, drawn last by `backend/scripts/overlay_layers.py`.
+- The renderer is the seamless engine only (`seamless_engine.py`, `beat_fx.py`). `vfx_compositor.py` is retired.

@@ -205,6 +205,28 @@ impl ClipSourcer {
         pool
     }
 
+    /// Makes the pool's clips local files in `dest_dir`. A clip that is already a file is returned as it is.
+    /// A clip that fails to download is left out and named in the second value.
+    pub async fn fetch_pool(&self, pool: &Pool, dest_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
+        for clip in &pool.clips {
+            if let Some(p) = &clip.local_path {
+                files.push(PathBuf::from(p));
+                continue;
+            }
+            let Some(src) = self.sources.iter().find(|s| s.kind() == clip.kind) else {
+                failed.push(format!("{}: source not set up", clip.title));
+                continue;
+            };
+            match src.fetch(clip, dest_dir).await {
+                Ok(p) => files.push(p),
+                Err(e) => failed.push(format!("{}: {e:#}", clip.title)),
+            }
+        }
+        (files, failed)
+    }
+
     async fn take(&self, kind: SourceKind, plan: &SourcingPlan, guard: &OriginalityGuard, pool: &mut Pool, seen: &mut HashSet<String>) {
         let Some(src) = self.sources.iter().find(|s| s.kind() == kind) else {
             if kind != SourceKind::UserLibrary {
@@ -354,6 +376,28 @@ mod tests {
 
     fn plan(chosen: Vec<SourceKind>, needed: usize) -> SourcingPlan {
         SourcingPlan { chosen, query: SourceQuery::default(), needed_clips: needed }
+    }
+
+    #[tokio::test]
+    async fn fetch_pool_returns_local_files_and_names_the_clips_that_failed() {
+        let mut have = clip(SourceKind::UserLibrary, "a", 5.0);
+        have.local_path = Some("/tmp/a.mp4".into());
+        let missing = clip(SourceKind::Pexels, "gone", 5.0);
+        let s = ClipSourcer::new(vec![fixed(SourceKind::UserLibrary, vec![have.clone()]), fixed(SourceKind::Pexels, vec![missing.clone()])]);
+        let pool = Pool { clips: vec![have, missing], ..Default::default() };
+        let (files, failed) = s.fetch_pool(&pool, Path::new("/tmp/out")).await;
+        assert_eq!(files, vec![PathBuf::from("/tmp/a.mp4")]);
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].starts_with("gone"), "the failure names the clip: {failed:?}");
+    }
+
+    #[tokio::test]
+    async fn fetch_pool_reports_a_source_that_is_not_set_up() {
+        let s = ClipSourcer::new(vec![]);
+        let pool = Pool { clips: vec![clip(SourceKind::MovieBox, "m", 5.0)], ..Default::default() };
+        let (files, failed) = s.fetch_pool(&pool, Path::new("/tmp/out")).await;
+        assert!(files.is_empty());
+        assert!(failed[0].contains("not set up"));
     }
 
     #[tokio::test]

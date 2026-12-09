@@ -8,7 +8,16 @@
 //! Nothing here reads the reference footage. The DNA holds measurements only. Words found in text layers
 //! and branding are kept so the compiler can tell content from branding.
 
+pub mod brand;
+pub mod compile;
+#[cfg(test)]
+mod e2e;
+pub mod fidelity;
+pub mod ir;
+pub mod pipeline;
 pub mod runner;
+pub mod soundtrack;
+pub mod stage;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

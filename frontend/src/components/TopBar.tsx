@@ -1,4 +1,4 @@
-import { SlidersHorizontal, Radio, Film, Sparkles, Cpu, Terminal, Gauge } from 'lucide-react';
+import { SlidersHorizontal, Radio, Film, Cpu, Terminal, Gauge } from 'lucide-react';
 import type { AppConfig, BridgeStatus, JobState, UsageSnapshot } from '../types';
 import { formatCompactTokens } from './UsageModal';
 
@@ -29,7 +29,8 @@ export function TopBar({
   const isCli =
     activePreset?.provider_kind === 'agy_cli' ||
     activePreset?.provider_kind === 'claude_cli' ||
-    activePreset?.provider_kind === 'gemini_cli';
+    activePreset?.provider_kind === 'gemini_cli' ||
+    activePreset?.provider_kind === 'opencode_cli';
 
   const tokenPct = usage
     ? Math.min(
@@ -95,8 +96,6 @@ export function TopBar({
         <div className="flex items-center bg-[#141517] border border-[#2B2E33] rounded-[3px] h-7 px-2 gap-1.5">
           {isCli ? (
             <Terminal className="w-3 h-3 text-[#E5A00D] shrink-0" />
-          ) : activePreset?.intelligence_mode === 'director' ? (
-            <Sparkles className="w-3 h-3 text-[#E5A00D] shrink-0" />
           ) : (
             <Cpu className="w-3 h-3 text-[#93979F] shrink-0" />
           )}
@@ -132,7 +131,7 @@ export function TopBar({
           title={
             premiereOnline
               ? `Premiere Pro UXP connected (${bridgeStatus.connected_clients})`
-              : 'Premiere Pro UXP plugin offline — XML export still works anytime'
+              : 'Premiere Pro UXP plugin offline. XML export still works.'
           }
           className={`h-7 px-2 rounded-[3px] border text-[11px] flex items-center gap-1.5 ${
             premiereOnline
