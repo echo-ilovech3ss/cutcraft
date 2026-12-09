@@ -20,6 +20,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import grade_ops
+
 _FONT_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "fonts"))
 
 
@@ -46,35 +48,9 @@ class _Noise:
 
 
 def _tint_lut(grade: Dict[str, Any]) -> np.ndarray:
-    """(256,1,3) BGR LUT for a section grade: contrast S-curve, crush, lift, split-tone tint."""
-    x = np.linspace(0.0, 1.0, 256, dtype=np.float32)
-    c = float(grade.get("contrast", 0.0))
-    crush = float(grade.get("crush", 0.0))
-    lift = float(grade.get("lift", 0.0))
-    y = x.copy()
-    if crush > 0:
-        y = np.clip((y - crush) / (1.0 - crush), 0.0, 1.0)
-    if abs(c) > 1e-3:
-        s = 1.0 / (1.0 + np.exp(-8.0 * (y - 0.5)))
-        s = (s - s[0]) / (s[-1] - s[0])
-        y = np.clip(y + c * 2.2 * (s - y), 0.0, 1.0)
-    if lift > 0:
-        y = lift + y * (1.0 - lift)
-    tint = str(grade.get("tint", "clean"))
-    sh = np.power(1.0 - y, 2.2)
-    hi = np.power(y, 2.2)
-    # (B, G, R) shifts for shadows / highlights
-    tints = {
-        "teal_shadows": ((0.045, 0.02, -0.03), (-0.01, 0.0, 0.015)),
-        "teal_orange": ((0.06, 0.025, -0.035), (-0.05, 0.0, 0.05)),
-        "warm_fade": ((0.0, 0.01, 0.03), (-0.03, 0.0, 0.03)),
-        "clean": ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-    }
-    (sb, sg, sr), (hb, hg, hr) = tints.get(tint, tints["clean"])
-    chans = []
-    for s_, h_ in ((sb, hb), (sg, hg), (sr, hr)):
-        chans.append(np.clip((y + s_ * sh + h_ * hi) * 255.0 + 0.5, 0, 255).astype(np.uint8))
-    return np.stack(chans, axis=1).reshape(256, 1, 3)
+    """(256,1,3) BGR LUT for a section grade. The maths lives in grade_ops.py so the deconstructor
+    can fit the same parameters from a reference reel."""
+    return grade_ops.tint_lut(grade)
 
 
 class FxTimeline:
@@ -172,15 +148,7 @@ class FxTimeline:
         if s is None:
             return frame
         frame = cv2.LUT(frame, s["_lut"])
-        sat = s["_sat"]
-        if abs(sat - 1.0) > 0.02:
-            g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            g3 = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
-            if sat <= 0.02:
-                frame = g3
-            else:
-                frame = cv2.addWeighted(frame, sat, g3, 1.0 - sat, 0)
-        return frame
+        return grade_ops.apply_saturation(frame, s["_sat"])
 
     def post(self, frame: np.ndarray, t: float) -> np.ndarray:
         W, H = self.W, self.H

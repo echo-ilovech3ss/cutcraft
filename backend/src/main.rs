@@ -1,5 +1,6 @@
 mod agent;
 mod config;
+mod dna;
 mod exporters;
 mod library;
 mod models;
@@ -131,6 +132,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/references", get(list_references).post(create_reference))
         .route("/api/references/{id}", get(get_reference).delete(delete_reference))
         .route("/api/references/{id}/strip", get(reference_strip))
+        .route("/api/references/{id}/dna", get(reference_dna))
+        .route("/api/references/{id}/grade.cube", get(reference_cube))
         .route("/api/threads", get(list_threads).post(create_thread))
         .route("/api/threads/{id}", get(get_thread).delete(delete_thread))
         .route("/api/threads/{id}/message", post(post_thread_message))
@@ -639,6 +642,34 @@ async fn reference_strip(
     let mut resp = bytes.into_response();
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    Ok(resp)
+}
+
+async fn reference_dna(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Response, StatusCode> {
+    let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let path = rec.dna_path.ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp = bytes.into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    Ok(resp)
+}
+
+/// The reference grade baked into a 3D LUT. Works in Resolve, Premiere, CapCut and ffmpeg lut3d.
+async fn reference_cube(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Response, StatusCode> {
+    let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let dna_path = PathBuf::from(rec.dna_path.ok_or(StatusCode::NOT_FOUND)?);
+    let cube = dna_path.with_file_name("grade.cube");
+    let bytes = tokio::fs::read(&cube).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp = bytes.into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
     Ok(resp)
 }
 

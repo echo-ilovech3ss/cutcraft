@@ -31,7 +31,8 @@ Turns a reference video into Edit DNA, a JSON document that describes how it was
 
 ## Implementation
 
-- Measurements: `backend/scripts/deconstruct/` (shot and cut detection, shake and zoom fitting, OCR).
-- Semantic labels: Gemini through `agy`.
-- Schema and Rust types: `backend/src/dna/`.
-- Status: a coarse preview (cut density, shot lengths, tempo) is live in `backend/src/reference.rs`. The full deconstructor is the next phase.
+- Measurements: `backend/scripts/deconstruct/` (cuts, camera fits, effect fits, overlays and OCR, grade). Run `python backend/scripts/deconstruct_reference.py <video> --out <dna.json>`.
+- Semantic labels: Gemini through `agy`, filled into `shots[].labels` from the keyframes.
+- Schema and Rust types: `docs/edit-dna.schema.json`, `backend/src/dna/`. Documentation: `docs/edit-dna.md`.
+- The reference card calls this automatically. `GET /api/references/{id}/dna` returns the document and `GET /api/references/{id}/grade.cube` the baked LUT.
+- Handles read from the reference's pixels are added to the originality guard. `visual_originality.py` checks the rendered output against the reference frames.

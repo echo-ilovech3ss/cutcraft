@@ -64,6 +64,10 @@ pub enum OriginalityViolation {
     },
     #[error("{field} contains the reference creator's handle or watermark text '{needle}'. Remove it.")]
     ReferenceBranding { field: String, needle: String },
+    #[error(
+        "The rendered video '{path}' reuses the reference picture: {matched} of {sampled} sampled frames match it, even after re-encoding, scaling, mirroring or grading. Use your own footage."
+    )]
+    ReferencePixels { path: String, matched: usize, sampled: usize },
 }
 
 /// Cheap-to-compare identity of a file: size first, then a sampled digest, then a full digest.

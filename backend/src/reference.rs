@@ -9,6 +9,7 @@
 //! tempo and a keyframe strip. The full Edit DNA from the deconstructor replaces the preview
 //! payload later. The card in the UI reads `DnaPreview`, so the shape stays stable.
 
+use crate::dna::{self, DnaSummary};
 use crate::models::{AudioAnalysis, ShotSegment, VideoProbe};
 use crate::pipeline::originality::OriginalityGuard;
 use crate::pipeline::{audio, downloader, vision};
@@ -25,7 +26,7 @@ use uuid::Uuid;
 pub const PREVIEW_VERSION: &str = "preview-0";
 /// Longer references make the shot scan slow and are rarely a single edit.
 pub const MAX_REFERENCE_SEC: f64 = 300.0;
-const ANALYSIS_TIMEOUT_SEC: u64 = 300;
+const ANALYSIS_TIMEOUT_SEC: u64 = 1200;
 const STRIP_FRAMES: u32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -96,6 +97,17 @@ pub struct ReferenceRecord {
     pub preview: Option<DnaPreview>,
     #[serde(default)]
     pub strip_path: Option<String>,
+    /// Edit DNA v1 from the deconstructor, `data/references/<id>/dna.json`.
+    #[serde(default)]
+    pub dna_path: Option<String>,
+    #[serde(default)]
+    pub dna: Option<DnaSummary>,
+    /// Why the full DNA is missing. The coarse preview still works.
+    #[serde(default)]
+    pub dna_error: Option<String>,
+    /// Frame hashes for the perceptual originality check.
+    #[serde(default)]
+    pub hash_path: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -115,6 +127,11 @@ impl ReferenceRecord {
         }
         guard
     }
+
+    /// What the perceptual check compares against: the stored frame hashes, else the video.
+    pub fn visual_reference(&self) -> Option<PathBuf> {
+        self.hash_path.as_ref().or(self.path.as_ref()).map(PathBuf::from)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +147,7 @@ pub struct CreateReferenceRequest {
 
 #[derive(Clone)]
 pub struct ReferenceStore {
+    project_root: PathBuf,
     root: PathBuf,
     items: Arc<RwLock<HashMap<String, ReferenceRecord>>>,
 }
@@ -152,6 +170,7 @@ impl ReferenceStore {
             }
         }
         Self {
+            project_root: project_root.to_path_buf(),
             root,
             items: Arc::new(RwLock::new(map)),
         }
@@ -213,6 +232,10 @@ impl ReferenceStore {
             probe: None,
             preview: None,
             strip_path: None,
+            dna_path: None,
+            dna: None,
+            dna_error: None,
+            hash_path: None,
             error: None,
         };
         self.items.write().await.insert(record.id.clone(), record.clone());
@@ -322,7 +345,41 @@ impl ReferenceStore {
         let preview = build_preview(&probe, &shots, audio_analysis.as_ref());
         let strip = make_strip(&video_path, probe.duration_sec, &dir.join("strip.jpg")).await;
 
+        // Full Edit DNA and frame hashes. The coarse preview above already works, so a failure here is
+        // recorded and shown on the card, not fatal.
         self.update(id, |r| {
+            r.stage_detail = Some("Measuring effects, camera moves, text and grade".into());
+        })
+        .await;
+        let dna_dir = dir.join("dna");
+        let hash_out = dir.join("frame_hashes.npz");
+        let (dna_res, hash_res) = tokio::join!(
+            dna::runner::deconstruct(&self.project_root, &video_path, &dna_dir),
+            dna::runner::hash_reference(&self.project_root, &video_path, &hash_out),
+        );
+
+        self.update(id, |r| {
+            match dna_res {
+                Ok(d) => {
+                    r.dna = Some(d.summary());
+                    r.dna_path = Some(downloader::strip_win_prefix(&dir.join("dna").join("dna.json")));
+                    r.dna_error = None;
+                    // Handles read from the reference's own pixels join the guard's branding list.
+                    for h in d.branding_handles() {
+                        if !r.creator_branding.contains(&h) {
+                            r.creator_branding.push(h);
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("reference {} has no full DNA: {}", r.id, e);
+                    r.dna_error = Some(e.to_string());
+                }
+            }
+            match hash_res {
+                Ok(p) => r.hash_path = Some(downloader::strip_win_prefix(&p)),
+                Err(e) => tracing::warn!("reference {} has no frame hashes: {}", r.id, e),
+            }
             r.probe = Some(probe);
             r.preview = Some(preview);
             r.strip_path = strip.map(|p| downloader::strip_win_prefix(&p));
@@ -542,6 +599,10 @@ mod tests {
             probe: None,
             preview: None,
             strip_path: None,
+            dna_path: None,
+            dna: None,
+            dna_error: None,
+            hash_path: None,
             error: None,
         };
         let guard = rec.guard(false);

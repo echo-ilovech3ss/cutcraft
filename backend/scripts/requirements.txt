@@ -1,0 +1,11 @@
+# Python packages for the render and analysis scripts. Python 3.10 or newer, ffmpeg and ffprobe on PATH.
+numpy>=1.26
+scipy>=1.11
+opencv-python-headless>=4.9
+Pillow>=10
+soundfile>=0.12
+jsonschema>=4.20
+# Optional. Without it the deconstructor skips text and handle reading, and the watermark is found from pixels only.
+rapidocr-onnxruntime>=1.3
+# Tests
+pytest>=7

@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutcraft.local/schemas/edit-dna.v1.json",
+  "title": "CutCraft Edit DNA v1",
+  "description": "How a reference reel was cut, measured at its native frame rate. Timing is frame based: `frame` is the first affected frame and `t` is `frame / fps`, less any sub-frame offset. Effect parameters are fitted to the footage with the models stated under `$defs`. Sizes are fractions of the output width unless noted. Nothing here copies the reference footage. Words in text layers and branding are kept only so the compiler can tell content from branding.",
+  "type": "object",
+  "required": ["dna_version", "source", "shots", "events", "grade"],
+  "additionalProperties": false,
+  "properties": {
+    "dna_version": { "const": "1" },
+    "generator": {
+      "type": "object",
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "required": ["fps", "width", "height", "duration_sec", "frame_count"],
+      "additionalProperties": false,
+      "properties": {
+        "fps": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "analysis_width": { "type": "integer", "minimum": 1 },
+        "aspect": { "type": "string" },
+        "duration_sec": { "type": "number", "minimum": 0 },
+        "frame_count": { "type": "integer", "minimum": 1 },
+        "vfr": { "type": "boolean" },
+        "has_audio": { "type": "boolean" }
+      }
+    },
+    "cut_stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shot_count": { "type": "integer", "minimum": 1 },
+        "cuts_per_sec": { "type": "number", "minimum": 0 },
+        "mean_shot_sec": { "type": "number", "minimum": 0 },
+        "median_shot_sec": { "type": "number", "minimum": 0 },
+        "shortest_shot_sec": { "type": "number", "minimum": 0 },
+        "longest_shot_sec": { "type": "number", "minimum": 0 }
+      }
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/shot" }
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/event" }
+    },
+    "text_layers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/text_layer" }
+    },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["box", "kind"],
+        "properties": {
+          "box": { "$ref": "#/$defs/box" },
+          "area_frac": { "type": "number" },
+          "persistence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "shots_covered": { "type": "integer", "minimum": 0 },
+          "anchor": { "type": "string" },
+          "kind": { "enum": ["watermark", "static_overlay"] },
+          "text": { "type": ["string", "null"] },
+          "ocr_conf": { "type": ["number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "branding": {
+      "description": "Everything that identifies the reference's creator. The compiler never reproduces these and the originality guard rejects output that contains them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "box"],
+        "properties": {
+          "source": { "enum": ["overlay", "text"] },
+          "box": { "$ref": "#/$defs/box" },
+          "anchor": { "type": "string" },
+          "text": { "type": ["string", "null"] },
+          "handles": { "description": "Normalised handle spellings read from the text, for the originality guard.", "type": "array", "items": { "type": "string" } },
+          "persistence": { "type": "number" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "grade": { "$ref": "#/$defs/grade" },
+    "letterbox": {
+      "type": "object",
+      "properties": {
+        "static": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "required": ["frac"], "properties": { "frac": { "type": "number", "minimum": 0, "maximum": 0.45 } }, "additionalProperties": false }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "audio": {
+      "type": "object",
+      "properties": {
+        "present": { "type": "boolean" },
+        "bpm": { "type": ["number", "null"] },
+        "beats_sec": { "type": "array", "items": { "type": "number" } },
+        "drop_sec": { "type": ["number", "null"] },
+        "loudness_lufs": { "type": ["number", "null"] },
+        "reference_track": { "type": ["object", "null"] },
+        "sfx": { "type": "array", "items": { "type": "object" } }
+      },
+      "additionalProperties": true
+    },
+    "unmatched": {
+      "description": "Motion or tone that the effect models do not explain. Reported, never dropped and never guessed.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "frame"],
+        "properties": {
+          "kind": { "type": "string" },
+          "frame": { "type": "integer", "minimum": 0 },
+          "t": { "type": "number" },
+          "strength": { "type": "number" },
+          "reason": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "properties": { "seconds": { "type": "number" }, "ocr": { "type": "boolean" } },
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "box": {
+      "description": "[x, y, width, height] as fractions of the frame.",
+      "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number", "minimum": -0.05, "maximum": 1.05 }
+    },
+    "shot": {
+      "type": "object",
+      "required": ["index", "start_frame", "end_frame", "start_sec", "end_sec"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "start_frame": { "type": "integer", "minimum": 0 },
+        "end_frame": { "type": "integer", "minimum": 1 },
+        "start_sec": { "type": "number", "minimum": 0 },
+        "end_sec": { "type": "number", "minimum": 0 },
+        "duration_sec": { "type": "number", "minimum": 0 },
+        "transition_in": { "enum": ["start", "cut", "dissolve"] },
+        "dissolve_frames": { "type": ["integer", "null"], "minimum": 1 },
+        "motion": {
+          "type": "object",
+          "description": "Camera drift in widths per second (positive x = picture moves right), zoom as log-scale per second, energy 0..1 across the reel.",
+          "additionalProperties": false,
+          "properties": {
+            "drift_x_per_sec": { "type": "number" },
+            "drift_y_per_sec": { "type": "number" },
+            "zoom_per_sec": { "type": "number" },
+            "energy": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        },
+        "speed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "mean": { "type": "number", "exclusiveMinimum": 0 }, "knots": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } } }
+        },
+        "labels": {
+          "description": "Semantic labels from the vision model, from the director bible vocabulary. unknown when unsure.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": { "enum": ["ECU", "CU", "MCU", "MS", "WS", "unknown"] },
+            "subject": { "enum": ["face", "person", "object", "text", "screen", "landscape", "crowd", "unknown"] },
+            "action": { "enum": ["static", "talk", "walk", "run", "fight", "drive", "gesture", "unknown"] },
+            "emotion": { "enum": ["neutral", "tense", "joy", "sad", "rage", "awe", "unknown"] }
+          }
+        },
+        "reject": { "type": "boolean" }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["id", "type", "frame", "t", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "enum": ["zoom_punch", "shake", "flash", "rgb_split", "impact_frame", "flicker", "letterbox", "blur_in", "glow", "film_burn"] },
+        "frame": { "type": "integer", "minimum": 0, "description": "First affected frame." },
+        "t": { "type": "number", "minimum": 0, "description": "Event start in seconds. Equals frame/fps less a sub-frame offset for flashes, whose first-frame hold depends on it." },
+        "shot": { "type": "integer", "minimum": 0 },
+        "on_cut": { "type": "boolean" },
+        "params": { "type": "object" },
+        "fit": {
+          "type": "object",
+          "properties": {
+            "r2": { "type": "number", "maximum": 1 },
+            "onset_inferred": { "type": "boolean", "description": "The first frames of the event were hidden (impact frames, blur, a white frame). The onset was placed at the shot start." }
+          },
+          "additionalProperties": false
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "zoom_punch" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_zoom_punch" } } } },
+        { "if": { "properties": { "type": { "const": "shake" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_shake" } } } },
+        { "if": { "properties": { "type": { "const": "flash" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_flash" } } } },
+        { "if": { "properties": { "type": { "const": "rgb_split" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_rgb_split" } } } },
+        { "if": { "properties": { "type": { "const": "impact_frame" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_impact_frame" } } } },
+        { "if": { "properties": { "type": { "const": "flicker" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_flicker" } } } },
+        { "if": { "properties": { "type": { "const": "letterbox" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_letterbox" } } } },
+        { "if": { "properties": { "type": { "const": "blur_in" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_blur_in" } } } },
+        { "if": { "properties": { "type": { "const": "glow" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_glow" } } } },
+        { "if": { "properties": { "type": { "const": "film_burn" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_film_burn" } } } }
+      ]
+    },
+    "p_zoom_punch": {
+      "description": "Content scale s(x) = 1 + (scale - 1) * min(x / 0.025, 1) * exp(-max(0, x - 0.025) / decay * 2.3). `decay` is the time to settle to 10 %.",
+      "type": "object", "required": ["scale", "decay"], "additionalProperties": false,
+      "properties": { "scale": { "type": "number", "minimum": 1.0, "maximum": 2.0 }, "decay": { "type": "number", "minimum": 0.03, "maximum": 2.0 } }
+    },
+    "p_shake": {
+      "description": "tx = amp * W * E(x) * cos(2 pi hz x + phi), the same for ty and for rotation, with E(x) = exp(-x / decay * 2.3). `amp` is the larger translation amplitude as a fraction of width. `rot_deg` is the rotation amplitude.",
+      "type": "object", "required": ["amp", "hz", "decay", "rot_deg"], "additionalProperties": false,
+      "properties": {
+        "amp": { "type": "number", "minimum": 0.002, "maximum": 0.12 },
+        "hz": { "type": "number", "minimum": 1.0, "maximum": 40.0 },
+        "decay": { "type": "number", "minimum": 0.03, "maximum": 2.0 },
+        "rot_deg": { "type": "number", "minimum": 0.0, "maximum": 8.0 }
+      }
+    },
+    "p_flash": {
+      "description": "Blend toward white or black with strength alpha * exp(-max(0, x - 1/fps) / dur * 2.3). The first frame is held.",
+      "type": "object", "required": ["color", "dur", "alpha"], "additionalProperties": false,
+      "properties": { "color": { "enum": ["white", "black"] }, "dur": { "type": "number", "minimum": 0.01, "maximum": 1.0 }, "alpha": { "type": "number", "minimum": 0.03, "maximum": 1.0 } }
+    },
+    "p_rgb_split": {
+      "description": "Red shifts right and blue shifts left by frac * W * exp(-x / decay * 2.3) pixels.",
+      "type": "object", "required": ["frac", "decay"], "additionalProperties": false,
+      "properties": { "frac": { "type": "number", "minimum": 0.002, "maximum": 0.08 }, "decay": { "type": "number", "minimum": 0.02, "maximum": 1.5 } }
+    },
+    "p_impact_frame": {
+      "description": "`frames` frames of threshold black and white at the frame mean, every second one inverted.",
+      "type": "object", "required": ["frames"], "additionalProperties": false,
+      "properties": { "frames": { "type": "number", "minimum": 1, "maximum": 6 } }
+    },
+    "p_flicker": {
+      "description": "Every other half cycle at `hz` the frame is dimmed by alpha * (0.35 + 0.65 * x / dur). Above half the frame rate `hz` aliases, so the smallest matching rate is reported.",
+      "type": "object", "required": ["hz", "alpha", "dur"], "additionalProperties": false,
+      "properties": { "hz": { "type": "number", "minimum": 2, "maximum": 60 }, "alpha": { "type": "number", "minimum": 0.05, "maximum": 0.95 }, "dur": { "type": "number", "minimum": 0.1, "maximum": 5.0 } }
+    },
+    "p_letterbox": {
+      "description": "Top and bottom bars grow to `frac` of the height over `in` seconds with an ease-out cubic and stay until `until` seconds.",
+      "type": "object", "required": ["frac", "in", "until"], "additionalProperties": false,
+      "properties": { "frac": { "type": "number", "minimum": 0.01, "maximum": 0.45 }, "in": { "type": "number", "minimum": 0.02, "maximum": 1.0 }, "until": { "type": "number", "minimum": 0 } }
+    },
+    "p_blur_in": {
+      "description": "Gaussian blur with sigma radius * W * (1 - x / dur)^3 from the first frame of the shot.",
+      "type": "object", "required": ["dur", "radius"], "additionalProperties": false,
+      "properties": { "dur": { "type": "number", "minimum": 0.05, "maximum": 1.0 }, "radius": { "type": "number", "minimum": 0.002, "maximum": 0.1 } }
+    },
+    "p_glow": {
+      "description": "Highlight bloom with strength amount * exp(-x / decay * 2.3).",
+      "type": "object", "required": ["amount", "decay"], "additionalProperties": false,
+      "properties": { "amount": { "type": "number", "minimum": 0.05, "maximum": 1.5 }, "decay": { "type": "number", "minimum": 0.05, "maximum": 2.0 } }
+    },
+    "p_film_burn": {
+      "description": "Warm light leak that rises and falls over `dur` seconds with peak strength `alpha`.",
+      "type": "object", "required": ["dur", "alpha"], "additionalProperties": false,
+      "properties": { "dur": { "type": "number", "minimum": 0.1, "maximum": 3.0 }, "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 } }
+    },
+    "text_layer": {
+      "type": "object",
+      "required": ["start_sec", "end_sec", "box"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "start_sec": { "type": "number", "minimum": 0 },
+        "end_sec": { "type": "number", "minimum": 0 },
+        "box": { "$ref": "#/$defs/box" },
+        "anchor": { "type": "string" },
+        "size_frac": { "type": "number", "description": "Line height as a fraction of the frame height." },
+        "font_class": { "enum": ["sans bold", "serif", "script", "handwritten", "mono", "impact", "unknown"] },
+        "animation": { "type": "string" },
+        "persistent": { "type": "boolean" },
+        "branding": { "type": "boolean" },
+        "confidence": { "type": "number" }
+      }
+    },
+    "grade": {
+      "type": "object",
+      "required": ["graded", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "graded": { "type": "boolean" },
+        "params": {
+          "description": "The parameters of backend/scripts/grade_ops.py, fitted against the canonical neutral image set.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "contrast": { "type": "number", "minimum": -0.5, "maximum": 0.5 },
+            "crush": { "type": "number", "minimum": 0, "maximum": 0.2 },
+            "lift": { "type": "number", "minimum": 0, "maximum": 0.2 },
+            "saturation": { "type": "number", "minimum": 0, "maximum": 2.0 },
+            "shadow_tint": { "type": "array", "items": { "type": "number", "minimum": -0.15, "maximum": 0.15 }, "minItems": 3, "maxItems": 3 },
+            "highlight_tint": { "type": "array", "items": { "type": "number", "minimum": -0.15, "maximum": 0.15 }, "minItems": 3, "maxItems": 3 }
+          }
+        },
+        "fit": {
+          "type": "object",
+          "properties": {
+            "residual": { "type": "number", "minimum": 0 },
+            "neutral": { "type": "string" },
+            "confidence": { "enum": ["high", "medium", "low"] },
+            "frames_used": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "stats": { "type": "object", "description": "Colour statistics of the reference's clean frames. The compiler fits again against the user's footage with these as the target." },
+        "lut": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "required": ["file", "size"], "properties": { "file": { "type": "string" }, "size": { "type": "integer", "minimum": 2 }, "baked_from": { "type": "string" } }, "additionalProperties": false }
+          ]
+        }
+      }
+    }
+  }
+}
