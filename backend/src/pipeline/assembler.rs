@@ -16,8 +16,8 @@ pub struct AssembleOptions {
     pub beat_tolerance_sec: f64,
     pub add_motion_keyframes: bool,
     pub add_transitions: bool,
-    /// Use the reference video's audio as the soundtrack. Off by default. The reference footage
-    /// itself is never placed on a video track.
+    /// Use the reference video's audio as the soundtrack. On by default, because the edit follows the
+    /// reference's music. The reference footage itself is never placed on a video track.
     pub allow_reference_audio: bool,
 }
 
@@ -29,7 +29,7 @@ impl Default for AssembleOptions {
             beat_tolerance_sec: 0.10,
             add_motion_keyframes: true,
             add_transitions: true,
-            allow_reference_audio: false,
+            allow_reference_audio: true,
         }
     }
 }
@@ -711,9 +711,13 @@ mod tests {
         let clips = [probe_for(&mine_a, true), probe_for(&mine_b, true)];
         let tl = assemble_reel_recreate(&analysis_for(&reference), &clips, &AssembleOptions::default()).unwrap();
 
-        assert!(tl.assets.iter().all(|a| a.id.starts_with("asset-user-")));
-        assert!(tl.assets.iter().all(|a| Path::new(&a.path) != reference));
-        assert!(tl.audio_tracks.is_empty(), "reference audio is off unless the user opts in");
+        // The reference may appear as the soundtrack asset and nowhere else.
+        assert!(tl.assets.iter().all(|a| a.id.starts_with("asset-user-") || a.id == REFERENCE_AUDIO_ASSET_ID));
+        assert!(tl.assets.iter().filter(|a| Path::new(&a.path) == reference).all(|a| a.id == REFERENCE_AUDIO_ASSET_ID));
+        let strict = AssembleOptions { allow_reference_audio: false, ..Default::default() };
+        let tl_strict = assemble_reel_recreate(&analysis_for(&reference), &clips, &strict).unwrap();
+        assert!(tl_strict.audio_tracks.is_empty(), "no reference audio when the user turns it off");
+        assert!(tl_strict.assets.iter().all(|a| Path::new(&a.path) != reference));
         assert!(!tl.video_tracks[0].clips.is_empty());
         assert!(
             tl.video_tracks
@@ -726,11 +730,12 @@ mod tests {
     }
 
     #[test]
-    fn reference_audio_is_opt_in_and_stays_off_the_video_tracks() {
+    fn reference_audio_is_used_by_default_and_stays_off_the_video_tracks() {
         let dir = scratch_dir("asm-audio");
         let reference = write_file(&dir, "ref.mp4", 6);
         let mine = write_file(&dir, "mine.mp4", 7);
-        let opts = AssembleOptions { allow_reference_audio: true, ..Default::default() };
+        assert!(AssembleOptions::default().allow_reference_audio);
+        let opts = AssembleOptions::default();
         let tl = assemble_reel_recreate(&analysis_for(&reference), &[probe_for(&mine, true)], &opts).unwrap();
 
         assert_eq!(tl.audio_tracks.len(), 1);

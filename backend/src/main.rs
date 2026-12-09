@@ -134,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/references/{id}/strip", get(reference_strip))
         .route("/api/references/{id}/dna", get(reference_dna))
         .route("/api/references/{id}/grade.cube", get(reference_cube))
+        .route("/api/references/{id}/audio", get(reference_audio))
         .route("/api/threads", get(list_threads).post(create_thread))
         .route("/api/threads/{id}", get(get_thread).delete(delete_thread))
         .route("/api/threads/{id}/message", post(post_thread_message))
@@ -651,6 +652,21 @@ async fn reference_dna(
 ) -> Result<Response, StatusCode> {
     let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
     let path = rec.dna_path.ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp = bytes.into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    Ok(resp)
+}
+
+/// The reference's music and sound effects: the track that matched, its section, and each effect with its
+/// library match. Always readable, and the same data `AudioPlan` is built from.
+async fn reference_audio(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Response, StatusCode> {
+    let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let path = rec.audio_path.ok_or(StatusCode::NOT_FOUND)?;
     let bytes = tokio::fs::read(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
     let mut resp = bytes.into_response();
     resp.headers_mut()

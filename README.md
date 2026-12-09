@@ -109,15 +109,15 @@ The reference slot in the Director panel takes a video link or an uploaded file.
 
 The card is a coarse preview (`dna_version: "preview-0"`). It reads cut pacing and motion only. Effects, text style, grade and sound are not measured yet. They come with the Edit DNA deconstructor.
 
-What CutCraft takes from a reference is the editing craft. It never takes the reference footage, its audio (unless you choose it) or its creator's branding. This is enforced in code, not just in prompts.
+What CutCraft takes from a reference is the editing craft and its sound. It never takes the reference footage or its creator's branding. The audio is different: the edit uses the same music track and sound effects as the reference unless you give another track. This is enforced in code, not just in prompts.
 
 - Rust compiler (`pipeline/originality.rs`, `assembler.rs`). No clip from the reference can be placed on a video track. The old fallback that reused the reference when your footage ran out is removed. The compiler returns an error and asks for more footage.
 - Job runner (`skills/runner.rs`). Every ingest path (uploaded files, images, music, footage links, downloads), the caption and title text, and the final timeline pass through the guard.
 - Renderer (`scripts/originality_gate.py`). The seamless engine re-checks the spec it receives and refuses to render a violation.
 - What the guard matches. The same file path (including symlinks), identical file content (size, then sampled hash, then full hash on a tentative match), the same canonical media URL (YouTube, Instagram and TikTok ids), and the reference creator's handle, name or watermark text as a whole token in captions and titles.
-- Known limit. Matching is byte level. A re-encoded copy of the reference is not caught yet. A perceptual frame check is planned for the verification step.
+- Perceptual check. `scripts/visual_originality.py` compares 64-bit frame hashes (mirrored too) so a re-encoded, scaled, graded or lightly cropped copy of the reference is caught. The reference's frame hashes are stored at analysis time.
 
-Reference audio is off by default. It is used only when the options set `allow_reference_audio`, and never on a video track.
+Reference audio is allowed by default and never goes on a video track. Set `allow_reference_audio` to false to refuse it as a soundtrack.
 
 API:
 

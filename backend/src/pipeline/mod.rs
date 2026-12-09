@@ -1,4 +1,5 @@
 pub mod assembler;
+pub mod audio_id;
 pub mod audio;
 pub mod clip_miner;
 pub mod downloader;

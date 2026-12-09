@@ -55,6 +55,9 @@ pub struct SourceMeta {
     pub uploader: Option<String>,
     pub uploader_id: Option<String>,
     pub channel: Option<String>,
+    /// The music the platform lists for the video. Not part of `branding`: a song title is not the creator.
+    pub track: Option<String>,
+    pub artist: Option<String>,
 }
 
 impl SourceMeta {
@@ -89,6 +92,10 @@ pub async fn fetch_source_meta(url: &str) -> Option<SourceMeta> {
         uploader: pick("uploader"),
         uploader_id: pick("uploader_id"),
         channel: pick("channel"),
+        track: pick("track"),
+        artist: pick("artist").or_else(|| {
+            v["artists"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).filter(|s| !s.is_empty())
+        }),
     })
 }
 

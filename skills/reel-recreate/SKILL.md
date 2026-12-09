@@ -21,4 +21,4 @@ Analyzes a reference reel URL (or local video) and rebuilds its cut structure as
 7. **Export** compiles Premiere Pro FCP7 XML (`.xml`), OpenTimelineIO (`.otio`), ExtendScript (`.jsx`), and timed captions (`.srt`).
 
 ## Usage
-Paste an Instagram Reel / YouTube Shorts / TikTok URL, attach your own clips to fill the slots, and invoke `/reel-recreate`. The reference audio stays out of the timeline unless you ask for it with `allow_reference_audio`.
+Paste an Instagram Reel / YouTube Shorts / TikTok URL, attach your own clips to fill the slots, and invoke `/reel-recreate`. The edit uses the reference's music track and sound effects by default. Give it another track with `music_path` or `music_url`, or turn the reference audio off with `allow_reference_audio: false`. The reference footage never goes on a video track.

@@ -10,8 +10,12 @@
 //! - a source URL that points at the reference video,
 //! - rendered text (captions, titles, sequence name) that contains the reference creator's handle
 //!   or watermark text,
-//! - a timeline whose assets include the reference at all, except for the audio track when the
-//!   user explicitly opted in to using the reference audio.
+//! - a timeline whose video tracks use the reference,
+//! - rendered frames that look like the reference (`dna::runner::visual_check`, perceptual hash).
+//!
+//! What it allows: the reference's audio. The edit follows the reference's music and sound effects by
+//! default, so audio paths and links pass. `allow_reference_audio(false)` restores the strict rule that
+//! also refuses the reference as a soundtrack.
 //!
 //! Limit: the content check is byte level. A re-encoded copy of the reference is not detected
 //! here. The fidelity loop compares rendered frames against the reference by perceptual hash.
@@ -254,7 +258,7 @@ pub struct OriginalityGuard {
 
 impl OriginalityGuard {
     pub fn new() -> Self {
-        Self::default()
+        Self { allow_reference_audio: true, ..Self::default() }
     }
 
     pub fn with_reference_path(mut self, path: impl AsRef<Path>) -> Self {
@@ -291,7 +295,8 @@ impl OriginalityGuard {
         self
     }
 
-    /// The user chose to keep the reference audio as the soundtrack. Video use stays forbidden.
+    /// Whether the reference's audio may be the soundtrack. True by default, because the edit follows the
+    /// reference's music. Video use stays forbidden either way.
     pub fn allow_reference_audio(mut self, allow: bool) -> Self {
         self.allow_reference_audio = allow;
         self
@@ -651,7 +656,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reference_audio_needs_an_opt_in_and_never_covers_video() {
+    fn reference_audio_is_allowed_by_default_and_never_covers_video() {
         let dir = scratch_dir("audio");
         let reference = dir.join("ref.mp4");
         write_bytes(&reference, 2048, 5);
@@ -663,12 +668,10 @@ pub(crate) mod tests {
             vec![clip("c1", "a1")],
             vec![clip("m1", "ref-audio")],
         );
-        let strict = OriginalityGuard::new().with_reference_path(&reference);
+        let strict = OriginalityGuard::new().with_reference_path(&reference).allow_reference_audio(false);
         assert!(strict.check_timeline(&audio_only).is_err());
 
-        let opted_in = OriginalityGuard::new()
-            .with_reference_path(&reference)
-            .allow_reference_audio(true);
+        let opted_in = OriginalityGuard::new().with_reference_path(&reference);
         assert!(opted_in.check_timeline(&audio_only).is_ok());
 
         let also_on_video = timeline(
@@ -703,18 +706,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn soundtrack_checks_follow_the_audio_opt_in() {
+    fn soundtrack_checks_follow_the_audio_setting() {
         let dir = scratch_dir("soundtrack");
         let reference = dir.join("ref.mp4");
         write_bytes(&reference, 1024, 9);
         let url = "https://www.youtube.com/watch?v=RefTrack001";
-        let strict = OriginalityGuard::new().with_reference_path(&reference).with_reference_url(url);
+        let default = OriginalityGuard::new().with_reference_path(&reference).with_reference_url(url);
+        assert!(default.check_audio_path("music", &reference).is_ok());
+        assert!(default.check_audio_url("music", url).is_ok());
+        let strict = default.clone().allow_reference_audio(false);
         assert!(strict.check_audio_path("music", &reference).is_err());
         assert!(strict.check_audio_url("music", url).is_err());
-        let opted_in = strict.clone().allow_reference_audio(true);
-        assert!(opted_in.check_audio_path("music", &reference).is_ok());
-        assert!(opted_in.check_audio_url("music", url).is_ok());
-        // The opt-in covers the soundtrack only. Footage checks stay strict.
+        let opted_in = default;
+        // The soundtrack rule does not loosen footage checks.
         assert!(opted_in.check_source_path("source clip 1", &reference).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }

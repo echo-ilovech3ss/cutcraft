@@ -14,7 +14,7 @@ These rules have no exceptions. The compiler and the renderer both enforce them.
 
 - Never put the reference footage on a video track. Not as a fallback and not as filler.
 - Never reproduce the reference creator's watermark, handle, name or end card. The user's own brand layer is the only mark allowed.
-- Use the reference audio only when the user chooses it.
+- The picture is the only thing that must be new. Do not use reference pixels (the guard checks bytes and perceptual hashes) or the creator's handle. The reference's audio is not restricted.
 - Copy the reference's text style (font class, size, position, animation). Do not copy its words unless the user supplies the same words.
 - If the user's footage runs out, say so and ask for more. Do not reach back into the reference.
 
@@ -58,6 +58,9 @@ These rules have no exceptions. The compiler and the renderer both enforce them.
 ## Sound
 
 - Music leads. Sound effects serve the cut and the hit.
+- Default to the reference's own sound. Use the same music track, from the same section, and the same sound effects. Download the full track when it is identified, and take effects from the reference's own audio when the library has no match.
+- Change the track or the effects only when the user asks, links another track or attaches a music file. Never swap them on your own judgment, and never offer three soundtrack choices as the first move.
+- Say what was found: which track, how it was found, and whether the full track matched. Never present a guess as an identified track.
 - Align the peak of each whoosh to its cut. Put a hit on the beat. Put a riser into the drop.
 - Duck music 6 to 9 dB under dialogue.
 - Take sound effects from the library first. Synthesize only when no library entry fits.

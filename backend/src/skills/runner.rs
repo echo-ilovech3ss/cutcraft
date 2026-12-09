@@ -37,14 +37,14 @@ pub struct SkillRunContext {
 }
 
 impl SkillRunContext {
-    /// Originality guard for this job. Armed when a reference is attached. The reference audio
-    /// is allowed as the soundtrack only when the request opts in.
+    /// Originality guard for this job. Armed when a reference is attached. The reference audio is
+    /// allowed as the soundtrack unless the request sets `allow_reference_audio` to false.
     pub fn originality_guard(&self, req: &ChatRunRequest) -> OriginalityGuard {
         let allow_audio = req
             .options
             .get("allow_reference_audio")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .unwrap_or(true);
         match &self.reference {
             Some(r) => r.guard(allow_audio),
             None => OriginalityGuard::new().allow_reference_audio(allow_audio),
@@ -189,7 +189,7 @@ async fn run_reel_recreate(
     // Step 1: Download or locate reference video
     ctx.update_step("download", StepStatus::Working, 15, Some("Fetching reference media".into())).await;
     let (ref_path, replacement_paths) = resolve_media_inputs(req, job_dir).await?;
-    let allow_ref_audio = req.options.get("allow_reference_audio").and_then(|v| v.as_bool()).unwrap_or(false);
+    let allow_ref_audio = req.options.get("allow_reference_audio").and_then(|v| v.as_bool()).unwrap_or(true);
     // The path in the request is the reference. Add the attached reference slot when there is one.
     let mut guard = ctx.originality_guard(req).with_reference_path(&ref_path);
     if let Some(u) = req.media_urls.first().cloned().or_else(|| extract_first_url(&req.message)) {

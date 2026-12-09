@@ -12,6 +12,7 @@
 use crate::dna::{self, DnaSummary};
 use crate::models::{AudioAnalysis, ShotSegment, VideoProbe};
 use crate::pipeline::originality::OriginalityGuard;
+use crate::pipeline::audio_id::{self, AudioSummary, ReferenceFacts};
 use crate::pipeline::{audio, downloader, vision};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
@@ -22,6 +23,9 @@ use std::sync::Arc;
 use tokio::process::Command;
 use tokio::sync::RwLock;
 use uuid::Uuid;
+
+/// Looking up and aligning the full track, then matching the effects. A hang here must not hold the card.
+const AUDIO_ID_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 
 pub const PREVIEW_VERSION: &str = "preview-0";
 /// Longer references make the shot scan slow and are rarely a single edit.
@@ -108,13 +112,25 @@ pub struct ReferenceRecord {
     /// Frame hashes for the perceptual originality check.
     #[serde(default)]
     pub hash_path: Option<String>,
+    /// The music the platform lists for the reel, when the page names it.
+    #[serde(default)]
+    pub music_track: Option<String>,
+    #[serde(default)]
+    pub music_artist: Option<String>,
+    /// What was learned about the reel's music and effects. The full result is `audio_path`.
+    #[serde(default)]
+    pub audio: Option<AudioSummary>,
+    #[serde(default)]
+    pub audio_path: Option<String>,
+    #[serde(default)]
+    pub audio_error: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
 }
 
 impl ReferenceRecord {
-    /// Guard that rejects this reference's footage, URL and branding. Pass `true` when the user
-    /// chose to keep the reference audio as the soundtrack.
+    /// Guard that rejects this reference's footage, URL and branding. Pass `false` to also refuse the
+    /// reference as a soundtrack. The edit follows the reference's music by default, so callers pass `true`.
     pub fn guard(&self, allow_reference_audio: bool) -> OriginalityGuard {
         let mut guard = OriginalityGuard::new()
             .with_branding(&self.creator_branding)
@@ -236,6 +252,11 @@ impl ReferenceStore {
             dna: None,
             dna_error: None,
             hash_path: None,
+            music_track: None,
+            music_artist: None,
+            audio: None,
+            audio_path: None,
+            audio_error: None,
             error: None,
         };
         self.items.write().await.insert(record.id.clone(), record.clone());
@@ -309,6 +330,8 @@ impl ReferenceStore {
                     r.path = Some(downloaded_str.clone());
                     if let Some(m) = &meta {
                         r.title = m.title.clone();
+                        r.music_track = m.track.clone();
+                        r.music_artist = m.artist.clone();
                         for b in m.branding() {
                             if !r.creator_branding.contains(&b) {
                                 r.creator_branding.push(b);
@@ -380,9 +403,48 @@ impl ReferenceStore {
                 Ok(p) => r.hash_path = Some(downloader::strip_win_prefix(&p)),
                 Err(e) => tracing::warn!("reference {} has no frame hashes: {}", r.id, e),
             }
-            r.probe = Some(probe);
+            r.probe = Some(probe.clone());
             r.preview = Some(preview);
             r.strip_path = strip.map(|p| downloader::strip_win_prefix(&p));
+        })
+        .await;
+
+        // The reference's music and sound effects. The edit follows both by default. Not fatal either: the
+        // card still works and the plan falls back to the reel's own audio.
+        if probe.has_audio {
+            self.update(id, |r| r.stage_detail = Some("Finding the music and sound effects".into())).await;
+            let rec = self.get(id).await.context("reference vanished")?;
+            let facts = ReferenceFacts { music_track: rec.music_track.clone(), music_artist: rec.music_artist.clone(), source_url: rec.source_url.clone() };
+            let providers = audio_id::default_providers();
+            let work = dir.join("audio");
+            let run = tokio::time::timeout(
+                AUDIO_ID_TIMEOUT,
+                audio_id::resolve_reference_audio(&self.project_root, &work, &video_path, &facts, &providers, &audio_id::YtDlpFetcher),
+            )
+            .await;
+            let outcome = match run {
+                Ok(Ok(a)) => {
+                    let path = work.join("reference_audio.json");
+                    let saved = serde_json::to_string_pretty(&a).ok().map(|j| std::fs::write(&path, j).is_ok()).unwrap_or(false);
+                    Ok((a.summary(), saved.then(|| downloader::strip_win_prefix(&path))))
+                }
+                Ok(Err(e)) => Err(format!("{e:#}")),
+                Err(_) => Err("finding the music took too long".to_string()),
+            };
+            self.update(id, |r| match outcome {
+                Ok((summary, path)) => {
+                    r.audio = Some(summary);
+                    r.audio_path = path;
+                    r.audio_error = None;
+                }
+                Err(e) => {
+                    tracing::warn!("reference {} has no audio analysis: {}", r.id, e);
+                    r.audio_error = Some(e);
+                }
+            })
+            .await;
+        }
+        self.update(id, |r| {
             r.status = ReferenceStatus::Ready;
             r.stage_detail = None;
             r.error = None;
@@ -603,6 +665,11 @@ mod tests {
             dna: None,
             dna_error: None,
             hash_path: None,
+            music_track: None,
+            music_artist: None,
+            audio: None,
+            audio_path: None,
+            audio_error: None,
             error: None,
         };
         let guard = rec.guard(false);

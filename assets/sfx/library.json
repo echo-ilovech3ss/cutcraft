@@ -1,0 +1,25 @@
+{
+  "schema": "cutcraft.sfx-library/1",
+  "items": [
+    {
+      "id": "bass_drop",
+      "file": "bass_drop.wav",
+      "kind": "drop"
+    },
+    {
+      "id": "horror_sting",
+      "file": "horror_sting.wav",
+      "kind": "sting"
+    },
+    {
+      "id": "riser",
+      "file": "riser.wav",
+      "kind": "riser"
+    },
+    {
+      "id": "whoosh",
+      "file": "whoosh.wav",
+      "kind": "whoosh"
+    }
+  ]
+}
