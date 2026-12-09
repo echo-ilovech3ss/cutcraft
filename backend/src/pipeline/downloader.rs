@@ -48,6 +48,50 @@ pub async fn download_url(url: &str, out_dir: &Path) -> Result<PathBuf> {
     bail!("yt-dlp finished but no video file was found in {:?}", out_dir)
 }
 
+/// Who posted a video. Used to keep the creator's handle and watermark out of the output.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceMeta {
+    pub title: Option<String>,
+    pub uploader: Option<String>,
+    pub uploader_id: Option<String>,
+    pub channel: Option<String>,
+}
+
+impl SourceMeta {
+    /// Handles and names that must not appear in the output.
+    pub fn branding(&self) -> Vec<String> {
+        [&self.uploader, &self.uploader_id, &self.channel]
+            .into_iter()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+}
+
+/// Reads uploader metadata for a URL through yt-dlp without downloading the video.
+/// Returns `None` when yt-dlp fails or times out, so callers can carry on without it.
+pub async fn fetch_source_meta(url: &str) -> Option<SourceMeta> {
+    let run = Command::new("yt-dlp")
+        .args(["--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings", url])
+        .output();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(45), run)
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let pick = |key: &str| v[key].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+    Some(SourceMeta {
+        title: pick("title"),
+        uploader: pick("uploader"),
+        uploader_id: pick("uploader_id"),
+        channel: pick("channel"),
+    })
+}
+
 /// Probes a video or audio file via ffprobe to extract exact timing, FPS, dimensions, and audio info.
 pub async fn probe_media(path: &Path) -> Result<VideoProbe> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

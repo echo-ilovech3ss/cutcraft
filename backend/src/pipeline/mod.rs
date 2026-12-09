@@ -4,6 +4,7 @@ pub mod clip_miner;
 pub mod downloader;
 pub mod edit_grammar;
 pub mod edit_planner;
+pub mod originality;
 pub mod sfx;
 pub mod show_brief;
 pub mod speech;

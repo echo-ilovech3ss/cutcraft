@@ -4,7 +4,9 @@ use crate::models::{
     ReferenceAnalysis, ScalarKeyframe, TimelineIR, TimelineMarker, Track, TransitionItem,
     TransitionKind, VideoProbe,
 };
+use crate::pipeline::originality::{OriginalityGuard, OriginalityViolation};
 use std::collections::HashMap;
+use std::path::Path;
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
@@ -14,7 +16,9 @@ pub struct AssembleOptions {
     pub beat_tolerance_sec: f64,
     pub add_motion_keyframes: bool,
     pub add_transitions: bool,
-    pub keep_reference_audio: bool,
+    /// Use the reference video's audio as the soundtrack. Off by default. The reference footage
+    /// itself is never placed on a video track.
+    pub allow_reference_audio: bool,
 }
 
 impl Default for AssembleOptions {
@@ -25,28 +29,46 @@ impl Default for AssembleOptions {
             beat_tolerance_sec: 0.10,
             add_motion_keyframes: true,
             add_transitions: true,
-            keep_reference_audio: true,
+            allow_reference_audio: false,
         }
     }
 }
 
-/// Compiles a ReferenceAnalysis (shots + beats + captions) and optional user B-roll replacement clips
+/// Asset id used only when the user opted in to the reference audio.
+const REFERENCE_AUDIO_ASSET_ID: &str = "asset-ref-audio";
+
+/// Compiles a ReferenceAnalysis (shots + beats + captions) and the user's own source clips
 /// into a strict multi-track TimelineIR ready for Premiere Pro XML, OTIO, ExtendScript, and UXP.
+///
+/// The reference supplies timing only. Its footage never reaches a video track: with no source
+/// clips this returns `NoSourceClips` instead of falling back to the reference, a source clip
+/// that is the reference is rejected, and the finished timeline passes the originality guard.
 pub fn assemble_reel_recreate(
     analysis: &ReferenceAnalysis,
     replacement_clips: &[VideoProbe],
     opts: &AssembleOptions,
-) -> TimelineIR {
+) -> Result<TimelineIR, OriginalityViolation> {
     let ref_probe = &analysis.probe;
     let fps = normalize_fps(ref_probe.fps);
     let ntsc = is_ntsc(fps);
 
-    let mut assets = Vec::new();
-    let ref_asset_id = "asset-ref-0".to_string();
-    assets.push(probe_to_asset(&ref_asset_id, ref_probe));
+    let use_reference_audio = opts.allow_reference_audio && ref_probe.has_audio;
+    let guard = OriginalityGuard::new()
+        .with_reference_path(&ref_probe.path)
+        .allow_reference_audio(use_reference_audio);
+    if replacement_clips.is_empty() {
+        return Err(OriginalityViolation::NoSourceClips);
+    }
+    for (i, clip) in replacement_clips.iter().enumerate() {
+        guard.check_source_path(&format!("source clip {}", i + 1), Path::new(&clip.path))?;
+    }
 
+    let mut assets = Vec::new();
     for (i, clip) in replacement_clips.iter().enumerate() {
         assets.push(probe_to_asset(&format!("asset-user-{}", i + 1), clip));
+    }
+    if use_reference_audio {
+        assets.push(probe_to_asset(REFERENCE_AUDIO_ASSET_ID, ref_probe));
     }
 
     // Build beat-snapped shot boundaries
@@ -83,32 +105,19 @@ pub fn assemble_reel_recreate(
             .map(|s| s.framing.as_str())
             .unwrap_or("full_9x16");
 
-        // Choose source media: user replacement B-roll if provided, else reference clip slot
-        let (asset_id, clip_name, src_in, src_out) = if !replacement_clips.is_empty() {
-            let pick = i % replacement_clips.len();
-            let user_clip = &replacement_clips[pick];
-            let max_start = (user_clip.duration_sec - dur).max(0.0);
-            let offset = if max_start > 0.5 {
-                ((i as f64 * 1.1) % max_start).min(max_start)
-            } else {
-                0.0
-            };
-            let s_in = offset;
-            let s_out = (s_in + dur).min(user_clip.duration_sec);
-            (
-                format!("asset-user-{}", pick + 1),
-                format!("Slot_{:02}_{}", i + 1, user_clip.filename),
-                s_in,
-                s_out,
-            )
+        // Every slot is filled from the user's own clips, round robin.
+        let pick = i % replacement_clips.len();
+        let user_clip = &replacement_clips[pick];
+        let max_start = (user_clip.duration_sec - dur).max(0.0);
+        let offset = if max_start > 0.5 {
+            ((i as f64 * 1.1) % max_start).min(max_start)
         } else {
-            (
-                ref_asset_id.clone(),
-                format!("Shot_{:02}_{}", i + 1, motion_type),
-                start_sec,
-                end_sec,
-            )
+            0.0
         };
+        let src_in = offset;
+        let src_out = (src_in + dur).min(user_clip.duration_sec);
+        let asset_id = format!("asset-user-{}", pick + 1);
+        let clip_name = format!("Slot_{:02}_{}", i + 1, user_clip.filename);
 
         let motion = if opts.add_motion_keyframes {
             Some(build_motion_for_shot(motion_type, framing, dur))
@@ -119,7 +128,7 @@ pub fn assemble_reel_recreate(
         v1_clips.push(ClipItem {
             id: format!("v1-clip-{}", i + 1),
             name: clip_name,
-            asset_id: asset_id.clone(),
+            asset_id,
             start_sec,
             end_sec,
             source_in_sec: src_in,
@@ -201,16 +210,16 @@ pub fn assemble_reel_recreate(
         });
     }
 
-    // Audio track A1: full reference music/audio track
+    // Audio track A1: the reference audio, only when the user chose to keep it
     let mut audio_tracks = Vec::new();
-    if opts.keep_reference_audio && ref_probe.has_audio {
+    if use_reference_audio {
         audio_tracks.push(Track {
             index: 1,
             name: "A1 - Music / Reference Audio".to_string(),
             clips: vec![ClipItem {
                 id: "a1-music-1".to_string(),
                 name: format!("Audio_{}", ref_probe.filename),
-                asset_id: ref_asset_id,
+                asset_id: REFERENCE_AUDIO_ASSET_ID.to_string(),
                 start_sec: 0.0,
                 end_sec: ref_probe.duration_sec,
                 source_in_sec: 0.0,
@@ -250,7 +259,7 @@ pub fn assemble_reel_recreate(
         serde_json::json!(replacement_clips.len()),
     );
 
-    TimelineIR {
+    let timeline = TimelineIR {
         id: Uuid::new_v4().to_string(),
         name: opts.sequence_name.clone(),
         width: ref_probe.width,
@@ -265,7 +274,9 @@ pub fn assemble_reel_recreate(
         captions: analysis.captions.clone(),
         markers,
         metadata,
-    }
+    };
+    guard.check_timeline(&timeline)?;
+    Ok(timeline)
 }
 
 /// Builds a silence-removed jump-cut timeline (Smart Clean).
@@ -610,3 +621,126 @@ pub fn apply_director_plan(tl: &mut TimelineIR, plan: &DirectorEditPlan) {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AudioAnalysis, ShotSegment};
+    use crate::pipeline::originality::tests::scratch_dir;
+    use std::path::PathBuf;
+
+    fn write_file(dir: &Path, name: &str, seed: u8) -> PathBuf {
+        let path = dir.join(name);
+        let data: Vec<u8> = (0..4096usize).map(|i| ((i * 13 + seed as usize) % 251) as u8).collect();
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    fn probe_for(path: &Path, has_audio: bool) -> VideoProbe {
+        VideoProbe {
+            path: path.to_string_lossy().to_string(),
+            filename: path.file_name().unwrap().to_string_lossy().to_string(),
+            width: 1080,
+            height: 1920,
+            fps: 30.0,
+            duration_sec: 12.0,
+            has_audio,
+            sample_rate: 48000,
+            audio_channels: 2,
+            codec: "h264".into(),
+        }
+    }
+
+    fn analysis_for(reference: &Path) -> ReferenceAnalysis {
+        let shots = (0..4)
+            .map(|i| ShotSegment {
+                index: i,
+                start_sec: i as f64 * 1.5,
+                end_sec: (i + 1) as f64 * 1.5,
+                duration_sec: 1.5,
+                motion_type: if i % 2 == 0 { "static" } else { "high_energy" }.to_string(),
+                avg_motion: 0.2,
+                framing: "full_9x16".to_string(),
+                keyframe_path: None,
+                description: None,
+            })
+            .collect();
+        ReferenceAnalysis {
+            probe: probe_for(reference, true),
+            shots,
+            audio: AudioAnalysis {
+                bpm: 120.0,
+                beats_sec: vec![0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5],
+                strong_onsets_sec: vec![1.5, 3.0],
+                speech_segments: vec![],
+                silence_segments: vec![],
+                duration_sec: 12.0,
+            },
+            captions: vec![],
+        }
+    }
+
+    #[test]
+    fn no_source_clips_never_falls_back_to_the_reference() {
+        let dir = scratch_dir("asm-none");
+        let reference = write_file(&dir, "ref.mp4", 1);
+        let result = assemble_reel_recreate(&analysis_for(&reference), &[], &AssembleOptions::default());
+        assert_eq!(result.unwrap_err(), OriginalityViolation::NoSourceClips);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_source_clip_that_is_the_reference_is_rejected() {
+        let dir = scratch_dir("asm-self");
+        let reference = write_file(&dir, "ref.mp4", 2);
+        let copy = dir.join("renamed_copy.mp4");
+        std::fs::copy(&reference, &copy).unwrap();
+        for bad in [probe_for(&reference, true), probe_for(&copy, true)] {
+            let result = assemble_reel_recreate(&analysis_for(&reference), &[bad], &AssembleOptions::default());
+            assert!(matches!(result, Err(OriginalityViolation::ReferenceMedia { .. })));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn slots_are_filled_only_from_the_users_clips() {
+        let dir = scratch_dir("asm-ok");
+        let reference = write_file(&dir, "ref.mp4", 3);
+        let mine_a = write_file(&dir, "mine_a.mp4", 4);
+        let mine_b = write_file(&dir, "mine_b.mp4", 5);
+        let clips = [probe_for(&mine_a, true), probe_for(&mine_b, true)];
+        let tl = assemble_reel_recreate(&analysis_for(&reference), &clips, &AssembleOptions::default()).unwrap();
+
+        assert!(tl.assets.iter().all(|a| a.id.starts_with("asset-user-")));
+        assert!(tl.assets.iter().all(|a| Path::new(&a.path) != reference));
+        assert!(tl.audio_tracks.is_empty(), "reference audio is off unless the user opts in");
+        assert!(!tl.video_tracks[0].clips.is_empty());
+        assert!(
+            tl.video_tracks
+                .iter()
+                .flat_map(|t| t.clips.iter())
+                .all(|c| c.asset_id.starts_with("asset-user-"))
+        );
+        assert!(!serde_json::to_string(&tl).unwrap().contains("asset-ref-0"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reference_audio_is_opt_in_and_stays_off_the_video_tracks() {
+        let dir = scratch_dir("asm-audio");
+        let reference = write_file(&dir, "ref.mp4", 6);
+        let mine = write_file(&dir, "mine.mp4", 7);
+        let opts = AssembleOptions { allow_reference_audio: true, ..Default::default() };
+        let tl = assemble_reel_recreate(&analysis_for(&reference), &[probe_for(&mine, true)], &opts).unwrap();
+
+        assert_eq!(tl.audio_tracks.len(), 1);
+        assert_eq!(tl.audio_tracks[0].clips[0].asset_id, REFERENCE_AUDIO_ASSET_ID);
+        assert!(
+            tl.video_tracks
+                .iter()
+                .flat_map(|t| t.clips.iter())
+                .all(|c| c.asset_id != REFERENCE_AUDIO_ASSET_ID)
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

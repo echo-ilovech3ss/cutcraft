@@ -3,9 +3,8 @@
 CutCraft Seamless Engine
 ========================
 
-A general-purpose, style-driven 9:16 edit renderer. Where `vfx_compositor.py` is a
-bespoke "movie edit" look (floating frame, text matte, triptych), this engine renders
-ANY TimelineIR as a seamless, beat-reactive short:
+The single CutCraft renderer (with `beat_fx.py`): a general-purpose, style-driven 9:16 edit
+renderer that draws ANY TimelineIR as a seamless, beat-reactive short:
 
   * Streaming per-clip decode (bounded memory) at native fps, with face-aware 9:16
     auto-reframing of landscape footage (or blur-fit framing).
@@ -61,6 +60,8 @@ try:
     import beat_fx  # type: ignore  # per-beat effect timeline for channel edits
 except Exception:  # pragma: no cover
     beat_fx = None  # type: ignore
+
+import originality_gate  # same folder, repeats the Rust originality guard inside the renderer
 
 # =============================================================================
 # Easing
@@ -1363,6 +1364,9 @@ def render(spec_path: str, out_path: str) -> None:
     with open(spec_path, "r", encoding="utf-8") as f:
         spec = json.load(f)
 
+    # Last gate before any pixel is drawn: the reference video and its creator's branding never ship.
+    originality_gate.check_spec(spec)
+
     tl = spec.get("timeline") or {}
     fx = spec.get("fx") or {}
     look = resolve_look(str(fx.get("style") or spec.get("style_preset") or "velocity"))
@@ -1649,7 +1653,7 @@ def render(spec_path: str, out_path: str) -> None:
     # ---- encoder -------------------------------------------------------------
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        from vfx_compositor import build_ffmpeg_audio_args  # type: ignore
+        from audio_graph import build_ffmpeg_audio_args  # type: ignore
         a_args, a_filter, has_audio = build_ffmpeg_audio_args(tl, assets, spec.get("sfx_cues") or [], total)
     except Exception as e:  # pragma: no cover
         sys.stderr.write(f"audio graph failed: {e}\n")

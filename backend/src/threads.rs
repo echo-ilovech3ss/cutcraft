@@ -115,6 +115,8 @@ pub struct DirectorThread {
     #[serde(default)]
     pub animation_level: Option<String>,
     #[serde(default)]
+    pub reference_id: Option<String>,
+    #[serde(default)]
     pub active_job_id: Option<String>,
     #[serde(default)]
     pub latest_blueprint: Option<EditBlueprint>,
@@ -146,6 +148,9 @@ pub struct ThreadMessageRequest {
     pub animation_level: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// Reference video slot. An empty string clears it.
+    #[serde(default)]
+    pub reference_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -213,6 +218,7 @@ impl ThreadStore {
             dialogue_hook: None,
             bw_post_drop: None,
             animation_level: None,
+            reference_id: None,
             active_job_id: None,
             latest_blueprint: None,
             messages: Vec::new(),

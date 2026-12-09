@@ -5,6 +5,7 @@ mod library;
 mod models;
 mod moviebox;
 mod pipeline;
+mod reference;
 mod skills;
 mod threads;
 mod usage;
@@ -47,6 +48,7 @@ struct AppState {
     usage: UsageTracker,
     library: library::Library,
     threads: threads::ThreadStore,
+    references: reference::ReferenceStore,
     http: reqwest::Client,
     moviebox: moviebox::MovieBoxClient,
 }
@@ -81,6 +83,7 @@ async fn main() -> anyhow::Result<()> {
         usage: UsageTracker::load_or_default(&project_root),
         library: library::Library::load(&project_root),
         threads: threads::ThreadStore::load(&project_root),
+        references: reference::ReferenceStore::load(&project_root),
         http: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .build()
@@ -124,6 +127,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/moviebox/title/{id}", get(moviebox_title))
         .route("/api/moviebox/streams", get(moviebox_streams))
         .route("/api/moviebox/use", post(moviebox_use))
+        .route("/api/references", get(list_references).post(create_reference))
+        .route("/api/references/{id}", get(get_reference).delete(delete_reference))
+        .route("/api/references/{id}/strip", get(reference_strip))
         .route("/api/threads", get(list_threads).post(create_thread))
         .route("/api/threads/{id}", get(get_thread).delete(delete_thread))
         .route("/api/threads/{id}/message", post(post_thread_message))
@@ -428,6 +434,10 @@ async fn spawn_cutcraft_job(
     state.jobs.write().await.insert(job_id.clone(), job.clone());
     let _ = state.job_tx.send(job.clone());
 
+    let reference = match req.options.get("reference_id").and_then(|v| v.as_str()) {
+        Some(id) => state.references.get(id).await,
+        None => None,
+    };
     let ctx = SkillRunContext {
         project_root: state.project_root.clone(),
         job_id,
@@ -435,6 +445,7 @@ async fn spawn_cutcraft_job(
         job_tx: state.job_tx.clone(),
         config: cfg,
         usage: state.usage.clone(),
+        reference,
     };
 
     tokio::spawn(async move {
@@ -577,6 +588,50 @@ async fn send_to_premiere(
 
 async fn list_styles() -> Json<&'static [pipeline::edit_planner::EditStyle]> {
     Json(pipeline::edit_planner::EDIT_STYLES)
+}
+
+async fn list_references(State(state): State<AppState>) -> Json<Vec<reference::ReferenceRecord>> {
+    Json(state.references.list().await)
+}
+
+async fn create_reference(
+    State(state): State<AppState>,
+    Json(req): Json<reference::CreateReferenceRequest>,
+) -> Result<Json<reference::ReferenceRecord>, (StatusCode, String)> {
+    state
+        .references
+        .create(req)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))
+}
+
+async fn get_reference(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<reference::ReferenceRecord>, StatusCode> {
+    state.references.get(&id).await.map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn delete_reference(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> StatusCode {
+    if state.references.remove(&id).await {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
+async fn reference_strip(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Response, StatusCode> {
+    let rec = state.references.get(&id).await.ok_or(StatusCode::NOT_FOUND)?;
+    let path = rec.strip_path.ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp = bytes.into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    Ok(resp)
 }
 
 async fn ingest_stream(
@@ -774,6 +829,10 @@ async fn post_thread_message(
             thread.animation_level = Some(al.trim().to_string());
         }
     }
+    if let Some(rid) = &req.reference_id {
+        // An empty id clears the slot.
+        thread.reference_id = Some(rid.trim().to_string()).filter(|s| !s.is_empty());
+    }
 
     // Mark previous unanswered questions as answered if user sent answers or text
     if req.answers.is_some() || !req.text.trim().is_empty() {
@@ -926,6 +985,9 @@ async fn post_thread_message(
             }
             if let Some(mu) = &blueprint.music_url {
                 opts.insert("music_url".to_string(), serde_json::json!(mu));
+            }
+            if let Some(rid) = &thread.reference_id {
+                opts.insert("reference_id".to_string(), serde_json::json!(rid));
             }
             if !blueprint.captions_preview.is_empty() {
                 opts.insert("captions".to_string(), serde_json::json!(blueprint.captions_preview.join(" | ")));

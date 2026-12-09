@@ -6,6 +6,8 @@ use crate::models::{
     MotionTransform, ReferenceAnalysis, SkillManifest, StepStatus, TimelineIR, TimelineMarker,
     Track, VideoProbe, WorkflowStep,
 };
+use crate::pipeline::originality::OriginalityGuard;
+use crate::reference::ReferenceRecord;
 use crate::pipeline::{assembler, audio, clip_miner, downloader, edit_grammar, edit_planner, sfx, show_brief, speech, subtitles, vision};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
@@ -27,9 +29,25 @@ pub struct SkillRunContext {
     pub job_tx: JobEvents,
     pub config: AppConfig,
     pub usage: UsageTracker,
+    /// The reference video this job matches, when the user filled the reference slot.
+    pub reference: Option<ReferenceRecord>,
 }
 
 impl SkillRunContext {
+    /// Originality guard for this job. Armed when a reference is attached. The reference audio
+    /// is allowed as the soundtrack only when the request opts in.
+    pub fn originality_guard(&self, req: &ChatRunRequest) -> OriginalityGuard {
+        let allow_audio = req
+            .options
+            .get("allow_reference_audio")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        match &self.reference {
+            Some(r) => r.guard(allow_audio),
+            None => OriginalityGuard::new().allow_reference_audio(allow_audio),
+        }
+    }
+
     pub async fn update_step(
         &self,
         step_id: &str,
@@ -181,6 +199,15 @@ async fn run_reel_recreate(
     // Step 1: Download or locate reference video
     ctx.update_step("download", StepStatus::Working, 15, Some("Fetching reference media".into())).await;
     let (ref_path, replacement_paths) = resolve_media_inputs(req, job_dir).await?;
+    let allow_ref_audio = req.options.get("allow_reference_audio").and_then(|v| v.as_bool()).unwrap_or(false);
+    // The path in the request is the reference. Add the attached reference slot when there is one.
+    let mut guard = ctx.originality_guard(req).with_reference_path(&ref_path);
+    if let Some(u) = req.media_urls.first().cloned().or_else(|| extract_first_url(&req.message)) {
+        guard = guard.with_reference_url(&u);
+    }
+    for (i, p) in replacement_paths.iter().enumerate() {
+        guard.check_source_path(&format!("source clip {}", i + 1), p)?;
+    }
     let probe = downloader::probe_media(&ref_path).await?;
     ctx.update_step(
         "download",
@@ -265,9 +292,10 @@ async fn run_reel_recreate(
 
     let opts = assembler::AssembleOptions {
         sequence_name: seq_name,
+        allow_reference_audio: allow_ref_audio,
         ..Default::default()
     };
-    let mut timeline = assembler::assemble_reel_recreate(&analysis, &replacement_probes, &opts);
+    let mut timeline = assembler::assemble_reel_recreate(&analysis, &replacement_probes, &opts)?;
 
     let director_plan = crate::agent::runtime::direct_timeline(
         req,
@@ -281,6 +309,8 @@ async fn run_reel_recreate(
     if let Some(plan) = &director_plan {
         assembler::apply_director_plan(&mut timeline, plan);
     }
+    // The director can rename the sequence and rewrite captions, so the guard runs again.
+    guard.check_timeline(&timeline)?;
 
     ctx.update_step(
         "effects",
@@ -1500,6 +1530,13 @@ async fn run_universal_edit(
     style: &'static edit_planner::EditStyle,
 ) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
     tokio::fs::create_dir_all(job_dir).await?;
+    let guard = ctx.originality_guard(req);
+    // Rendered text from the request must not carry the reference creator's handle.
+    for key in ["captions", "top_title", "bottom_tag"] {
+        if let Some(text) = opt_str(req, key) {
+            guard.check_text(key, text)?;
+        }
+    }
 
     // ---- 1. ingest ---------------------------------------------------------------
     ctx.update_step("ingest", StepStatus::Working, 20, Some(format!("{} edit · loading media", style.label))).await;
@@ -1519,6 +1556,7 @@ async fn run_universal_edit(
             continue;
         }
         if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+            guard.check_source_path("image", &p)?;
             video_probes.push(VideoProbe {
                 path: downloader::strip_win_prefix(&p),
                 filename: p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
@@ -1535,8 +1573,10 @@ async fn run_universal_edit(
         }
         if let Ok(pr) = downloader::probe_media(&p).await {
             if matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac" | "opus") || pr.width == 0 {
+                guard.check_audio_path("music file", &p)?;
                 music_probe = Some(pr);
             } else {
+                guard.check_source_path(&format!("clip '{}'", pr.filename), &p)?;
                 for suffix in ["en.srt", "srt", "en.vtt", "vtt"] {
                     let cand = p.with_extension(suffix);
                     if cand.exists() && !subtitle_paths.contains(&cand) {
@@ -1548,8 +1588,10 @@ async fn run_universal_edit(
         }
     }
     if let Some(mu) = opt_str(req, "music_url") {
+        guard.check_audio_url("music link", mu)?;
         ctx.update_step("ingest", StepStatus::Working, 45, Some("Downloading music".into())).await;
         let mp = download_music(mu, &job_dir.join("music")).await?;
+        guard.check_audio_path("music link", &mp)?;
         music_probe = Some(downloader::probe_media(&mp).await?);
     }
     let footage_urls: Vec<String> = if req.media_urls.is_empty() {
@@ -1561,8 +1603,10 @@ async fn run_universal_edit(
         if Some(u.as_str()) == opt_str(req, "music_url") {
             continue;
         }
+        guard.check_source_url(&format!("clip link {}", i + 1), u)?;
         ctx.update_step("ingest", StepStatus::Working, 55, Some(format!("Downloading {}", u))).await;
         let dl = downloader::download_url(u, &job_dir.join(format!("download_{}", i))).await?;
+        guard.check_source_path(&format!("clip link {}", i + 1), &dl)?;
         video_probes.push(downloader::probe_media(&dl).await?);
     }
     if video_probes.is_empty() {
@@ -2046,8 +2090,10 @@ async fn run_universal_edit(
 
     // ---- 6. render -----------------------------------------------------------------
     let quality = opt_str(req, "quality").unwrap_or("preview").to_string();
+    // An originality violation fails the whole job. It is not a render error to carry on from.
+    guard.check_timeline(&timeline)?;
     ctx.update_step("render", StepStatus::Working, 1, Some(format!("Rendering {} ({})", style.label, quality))).await;
-    let rendered = render_seamless(ctx, job_dir, &timeline, &quality).await;
+    let rendered = render_seamless(ctx, job_dir, &timeline, &quality, &guard).await;
     let render_err = rendered.as_ref().err().map(|e| e.to_string());
     let rendered = rendered.ok();
     let preview_for_ui = rendered.clone().unwrap_or_else(|| PathBuf::from(&video_probes[0].path));
@@ -2174,6 +2220,7 @@ async fn build_perception_reel(job_dir: &Path, probes: &[VideoProbe], cands: &[c
 
 async fn run_channel_edit(a: ChannelEditArgs<'_>) -> Result<(TimelineIR, JobExports, serde_json::Value, String)> {
     let ChannelEditArgs { ctx, job_dir, req, style, archetype, dna, video_probes, sheet, sub_lines, bed, analysis, drop_song } = a;
+    let guard = ctx.originality_guard(req);
     let dur0 = video_probes.first().map(|p| p.duration_sec).unwrap_or(0.0);
     let show_hint = video_probes.first().map(|p| p.filename.clone()).unwrap_or_default();
 
@@ -2335,8 +2382,10 @@ async fn run_channel_edit(a: ChannelEditArgs<'_>) -> Result<(TimelineIR, JobExpo
 
     // ---- 6. render ----------------------------------------------------------------------------
     let quality = opt_str(req, "quality").unwrap_or("preview").to_string();
+    // An originality violation fails the whole job. It is not a render error to carry on from.
+    guard.check_timeline(&timeline)?;
     ctx.update_step("render", StepStatus::Working, 1, Some(format!("Rendering {} ({})", style.label, quality))).await;
-    let rendered = render_seamless(ctx, job_dir, &timeline, &quality).await;
+    let rendered = render_seamless(ctx, job_dir, &timeline, &quality, &guard).await;
     let render_err = rendered.as_ref().err().map(|e| e.to_string());
     let rendered = rendered.ok();
     let preview_for_ui = rendered.clone().unwrap_or_else(|| PathBuf::from(&video_probes[0].path));
@@ -2442,7 +2491,15 @@ async fn run_hero_gate(
 }
 
 /// Runs `scripts/seamless_engine.py`, streaming its PROGRESS lines into the render step.
-pub async fn render_seamless(ctx: &SkillRunContext, job_dir: &Path, timeline: &TimelineIR, quality: &str) -> Result<PathBuf> {
+pub async fn render_seamless(
+    ctx: &SkillRunContext,
+    job_dir: &Path,
+    timeline: &TimelineIR,
+    quality: &str,
+    guard: &OriginalityGuard,
+) -> Result<PathBuf> {
+    // Last gate before pixels are produced. The spec carries the same rule to the renderer.
+    guard.check_timeline(timeline)?;
     let base_w = timeline.width.max(360);
     let base_h = timeline.height.max(360);
     let (w, h) = if quality == "final" {
@@ -2459,6 +2516,7 @@ pub async fn render_seamless(ctx: &SkillRunContext, job_dir: &Path, timeline: &T
         "width": w,
         "height": h,
         "fps": 60,
+        "originality": guard.to_spec(),
     });
     let spec_path = job_dir.join("seamless_spec.json");
     tokio::fs::write(&spec_path, serde_json::to_string_pretty(&spec)?).await?;
