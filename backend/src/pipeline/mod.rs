@@ -8,5 +8,6 @@ pub mod originality;
 pub mod sfx;
 pub mod show_brief;
 pub mod speech;
+pub mod style_registry;
 pub mod subtitles;
 pub mod vision;

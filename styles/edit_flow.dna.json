@@ -1,0 +1,55 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "edit_flow",
+  "order": 3,
+  "label": "Channel: Flow AMV",
+  "tagline": "Phrase-locked 2-beat cuts, mid-shot velocity hits, glow and film-burn transitions",
+  "summary": "YouTube-style flow AMV: phrase-locked 2-beat cuts, mid-shot velocity hits, glow and film-burn accents.",
+  "channel_archetype": "flow",
+  "select": {
+    "aliases": [
+      "flow",
+      "amv_flow"
+    ],
+    "legacy_slash": [
+      "/edit-flow"
+    ],
+    "infer_priority": 40,
+    "infer_keywords": [
+      "flow amv",
+      "amv flow"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#0b1020",
+      "#2c4a7a",
+      "#8fd3ff"
+    ],
+    "framing_label": "Per-shot face-tracked 4:5 / 1:1",
+    "grade_summary": "Clean saturated · glow",
+    "pace_summary": "2-beat cuts, ramp hit mid-shot",
+    "caption_style_label": "Hook line captions"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 0.9,
+    "post_shot_sec": 0.45,
+    "drop_ratio": 0.3,
+    "target_sec": 40.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "cut",
+    "post": [
+      "cut"
+    ],
+    "ramps": true,
+    "phrase_bursts": false,
+    "legacy_preset": "ai_pov"
+  },
+  "audio": {
+    "whoosh_db": -12.0,
+    "sting_on_drop": false
+  }
+}

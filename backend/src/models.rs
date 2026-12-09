@@ -239,6 +239,34 @@ pub struct SkillManifest {
     pub tags: Vec<String>,
     pub source_dir: String,
     pub instructions_markdown: String,
+    /// "skill" (default), "conductor", "specialist" or "bible". Only skills that are not
+    /// specialists or the bible are entry points a user can run.
+    #[serde(default = "default_skill_role")]
+    pub role: String,
+    /// For a conductor: the specialist skill ids it calls, in order.
+    #[serde(default)]
+    pub specialists: Vec<String>,
+}
+
+fn default_skill_role() -> String {
+    "skill".to_string()
+}
+
+impl SkillManifest {
+    /// The creative bible is knowledge for prompts, not something a user runs or lists.
+    pub fn is_bible(&self) -> bool {
+        self.role == "bible"
+    }
+
+    /// True when a user can run this skill from a slash command or the planner can pick it.
+    /// Specialists become entry points once they have their own pipeline.
+    pub fn is_entry_point(&self) -> bool {
+        match self.role.as_str() {
+            "bible" => false,
+            "specialist" => self.builtin_pipeline.is_some(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

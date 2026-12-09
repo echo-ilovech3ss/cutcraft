@@ -1,0 +1,60 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "anime",
+  "order": 7,
+  "label": "AMV Impact",
+  "tagline": "B&W impact frames, rebound swing, chroma hits & rapid beat cuts",
+  "summary": "Anime music video: impact frames, flash cuts and chroma hits on every beat.",
+  "select": {
+    "aliases": [
+      "amv"
+    ],
+    "legacy_slash": [
+      "/amv"
+    ],
+    "infer_priority": 100,
+    "infer_keywords": [
+      "anime",
+      "amv",
+      "manga"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#0c152e",
+      "#78dcff",
+      "#ff6ad5"
+    ],
+    "framing_label": "Full 9:16 action crop",
+    "grade_summary": "Vibrant saturation · neon glow · 2-frame B&W impact",
+    "pace_summary": "0.85s tension → 0.45s rapid beat & impact cuts",
+    "caption_style_label": "Rapid cyan-glow kinetic impact phrases"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 1.0,
+    "post_shot_sec": 0.5,
+    "drop_ratio": 0.17,
+    "target_sec": 64.0,
+    "pre": [
+      "whip_left",
+      "zoom_blur"
+    ],
+    "drop": "flash",
+    "post": [
+      "rebound_swing",
+      "punch",
+      "flash",
+      "wave_ripple",
+      "zoom_blur",
+      "glitch"
+    ],
+    "ramps": true,
+    "phrase_bursts": true,
+    "legacy_preset": "movie_edit"
+  },
+  "audio": {
+    "whoosh_db": -10.0,
+    "sting_on_drop": false
+  }
+}

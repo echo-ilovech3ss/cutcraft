@@ -1,0 +1,59 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "horror",
+  "order": 11,
+  "label": "Horror Dread",
+  "tagline": "Crushed blacks, mirror-whip stings, wave ripple & drop shatter",
+  "summary": "High-tension cinema and analog horror: shadow-priority shots, eerie build, scare drop, sting SFX.",
+  "editorial_notes": "1. **Shadow-Priority Clip Mining (`clip_miner`)** scans raw horror footage locally at zero LLM token cost, boosting `horror_shadow` (low luma + eerie silhouette contrast), `dark_cinematic` frames, and sudden `FLASH` scare spikes.\n2. **Dread Pacing Architecture**:\n   - **Act 1: Slow Tension Buildup (`1.6s to 2.3s` cuts)**: Unsettling creeping zoom-ins (`+8%`) holding on dark corridors, silhouettes, and center-framed faces.\n   - **Pre-Drop Blackout**: Hard `Dip to Black` beat pause right before the scare/bass drop.\n   - **Act 2: Scare Drop (`0.45s to 0.85s` hits)**: Violent punch-in cuts (`+16%` snap decay), `WhipFlash` jumps, and `speed_ramp` jitter hits synced to strong audio transients.\n   - **Act 3: Lingering Outro**: Slow cold pull-back into `Dip to Black`.\n3. **SFX & After Effects Layering**: Tags clips with `ae_fx=shake,grain,flash,vignette` so the After Effects `.jsx` generator builds a dedicated Adjustment Layer (camera shake, film grain, exposure flash spikes, heavy vignette) alongside horror riser/sting/sub-drop SFX markers.",
+  "select": {
+    "aliases": [],
+    "legacy_slash": [
+      "/horror-edit"
+    ],
+    "infer_priority": 110,
+    "infer_keywords": [
+      "horror",
+      "scary",
+      "creepy",
+      "dread"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#050607",
+      "#232a28",
+      "#dc1e1e"
+    ],
+    "framing_label": "Full 9:16 dark crushed vignette",
+    "grade_summary": "Desaturated cold rust/teal · deep crushed shadows",
+    "pace_summary": "1.8s eerie hold → 0.50s strobe & glitch shatter",
+    "caption_style_label": "Atmospheric crimson hook (optional warning)"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 1.8,
+    "post_shot_sec": 0.58,
+    "drop_ratio": 0.17,
+    "target_sec": 64.0,
+    "pre": [
+      "dip",
+      "dissolve"
+    ],
+    "drop": "glitch",
+    "post": [
+      "glitch",
+      "wave_ripple",
+      "whip_mirror_v",
+      "zoom_blur",
+      "flash"
+    ],
+    "ramps": false,
+    "phrase_bursts": true,
+    "legacy_preset": "horror_edit"
+  },
+  "audio": {
+    "whoosh_db": -12.0,
+    "sting_on_drop": true
+  }
+}

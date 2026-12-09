@@ -1,0 +1,64 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "story",
+  "order": 12,
+  "label": "Story / POV",
+  "tagline": "Full-bleed fast-changing cuts, rebound swings, wave ripples & pop captions",
+  "summary": "Caption-led storytelling cut on musical phrases with gentle push-ins.",
+  "editorial_notes": "1. **Atmospheric Plate Indexing (`clip_miner`)** evaluates every AI-generated clip or long render pack in pure Rust, prioritizing smooth, high-salience, low-jitter windows (`dark_cinematic`, `moody_contrast`) and rejecting dead/artifact frames.\n2. **Seamless First-Person Flow**:\n   - **Act 1: World Immersion (`1.9s to 2.6s` plates)**: Continuous slow forward push-ins (`+9%` creeping scale) stitched with extended `Cross Dissolve` transitions (`0.44s`) so every scene breathes into the next.\n   - **Act 2: Story Climax (`1.35s to 2.10s` plates)**: Gradually tightened pacing with gentle `+6%` atmospheric swells aligned to narration beats and ambient swells (no jarring hyper-cuts).\n   - **Act 3: Lingering Epilogue (`2.6s` hold)**: Smooth pull-back settle with `ae_fx=atmospheric_glow,push_in` polish.\n3. **Narration Captions & Audio**: Syncs voiceover/ambient soundscape on `A1` with crisp narration `.srt` captions and subtle scene-change markers.",
+  "select": {
+    "aliases": [
+      "pov",
+      "ai_pov"
+    ],
+    "legacy_slash": [
+      "/story-edit",
+      "/ai-pov-story"
+    ],
+    "infer_priority": 130,
+    "infer_keywords": [
+      "story",
+      "pov",
+      "storytime",
+      "narrat"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#121622",
+      "#35496e",
+      "#b078ff"
+    ],
+    "framing_label": "Full 9:16 portrait crop",
+    "grade_summary": "Natural vivid contrast · spring camera life",
+    "pace_summary": "1.2s hook → 0.75s animated cuts & whips",
+    "caption_style_label": "Rapid glowing center pop-phrases + premise tag"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 1.4,
+    "post_shot_sec": 0.8,
+    "drop_ratio": 0.17,
+    "target_sec": 68.0,
+    "pre": [
+      "rebound_swing",
+      "whip_left",
+      "zoom_in"
+    ],
+    "drop": "bloom_flash",
+    "post": [
+      "whip_right",
+      "wave_ripple",
+      "zoom_blur",
+      "punch",
+      "whip_mirror_v"
+    ],
+    "ramps": false,
+    "phrase_bursts": true,
+    "legacy_preset": "ai_pov"
+  },
+  "audio": {
+    "whoosh_db": -13.0,
+    "sting_on_drop": false
+  }
+}

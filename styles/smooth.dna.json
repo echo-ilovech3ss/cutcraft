@@ -1,0 +1,65 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "smooth",
+  "order": 8,
+  "label": "Smooth Flow",
+  "tagline": "Chained rebound swings, wave ripples, mirror whips & fluid spins",
+  "summary": "Travel-reel style: motion-blurred zoom, spin and slide transitions on every beat.",
+  "select": {
+    "aliases": [
+      "travel",
+      "transitions"
+    ],
+    "legacy_slash": [
+      "/smooth"
+    ],
+    "infer_priority": 70,
+    "infer_keywords": [
+      "smooth",
+      "transition",
+      "travel",
+      "vlog",
+      "trip"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#1d1610",
+      "#305248",
+      "#ffcc66"
+    ],
+    "framing_label": "Full 9:16 seamless crop",
+    "grade_summary": "Clean filmic warmth · heavy motion blur",
+    "pace_summary": "1.4s glide → 0.70s fluid match-flow transitions",
+    "caption_style_label": "Word-by-word clean kinetic reveal"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 1.5,
+    "post_shot_sec": 0.75,
+    "drop_ratio": 0.17,
+    "target_sec": 64.0,
+    "pre": [
+      "zoom_in",
+      "whip_left",
+      "rebound_swing",
+      "spin_cw"
+    ],
+    "drop": "bloom_flash",
+    "post": [
+      "whip_right",
+      "wave_ripple",
+      "zoom_blur",
+      "spin_ccw",
+      "whip_mirror_v",
+      "zoom_out"
+    ],
+    "ramps": false,
+    "phrase_bursts": true,
+    "legacy_preset": "ai_pov"
+  },
+  "audio": {
+    "whoosh_db": -10.0,
+    "sting_on_drop": false
+  }
+}

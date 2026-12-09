@@ -14,7 +14,15 @@ struct SkillFrontmatter {
     entry_script: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+    role: Option<String>,
+    #[serde(default)]
+    specialists: Vec<String>,
 }
+
+/// File name of the creative bible inside the skills folder. It is plain markdown, not a skill.
+pub const BIBLE_FILE: &str = "_director.md";
+/// Id the bible gets in the skill list, so prompt code can find it like any other skill.
+pub const BIBLE_ID: &str = "_director";
 
 /// Scans `./skills` plus any user-configured directories for `SKILL.md` skill packages.
 /// Works seamlessly with standard Antigravity / Claude / OpenClaw `SKILL.md` folders!
@@ -55,6 +63,10 @@ pub fn discover_skills(project_root: &Path, extra_dirs: &[String]) -> Vec<SkillM
                 }
             }
         }
+    }
+
+    if let Some(bible) = load_bible(&project_root.join("skills")) {
+        skills.push(bible);
     }
 
     // Stable sort: builtin pipelines first, then alphabetical
@@ -126,6 +138,29 @@ fn parse_skill_dir(skill_dir: &Path, skill_md: &Path) -> Option<SkillManifest> {
         tags: fm.tags,
         source_dir: skill_dir.to_string_lossy().to_string(),
         instructions_markdown: body.trim().to_string(),
+        role: fm.role.unwrap_or_else(|| "skill".to_string()).trim().to_lowercase(),
+        specialists: fm.specialists,
+    })
+}
+
+/// Reads `skills/_director.md` as a pseudo skill with role `bible`.
+fn load_bible(skills_dir: &Path) -> Option<SkillManifest> {
+    let path = skills_dir.join(BIBLE_FILE);
+    let raw = std::fs::read_to_string(&path).ok()?;
+    Some(SkillManifest {
+        id: BIBLE_ID.to_string(),
+        name: "Director bible".to_string(),
+        slash_command: String::new(),
+        description: "Creative rules shared by every agent prompt".to_string(),
+        category: "Knowledge".to_string(),
+        builtin_pipeline: None,
+        entry_script: None,
+        templates: Vec::new(),
+        tags: Vec::new(),
+        source_dir: skills_dir.to_string_lossy().to_string(),
+        instructions_markdown: raw.trim().to_string(),
+        role: "bible".to_string(),
+        specialists: Vec::new(),
     })
 }
 

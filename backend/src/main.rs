@@ -63,6 +63,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let project_root = resolve_project_root();
+    pipeline::style_registry::init(&project_root);
     let cfg = AppConfig::load_or_default(&project_root);
     let loaded_skills = skills::loader::discover_skills(&project_root, &cfg.extra_skill_dirs);
     let (job_tx, _) = broadcast::channel::<JobState>(128);
@@ -284,15 +285,20 @@ async fn serve_keyframe(
     Ok(resp)
 }
 
+/// Skills the UI can show. The director bible is knowledge for prompts, not a skill.
+fn listed(skills: Vec<SkillManifest>) -> Vec<SkillManifest> {
+    skills.into_iter().filter(|s| !s.is_bible()).collect()
+}
+
 async fn list_skills(State(state): State<AppState>) -> Json<Vec<SkillManifest>> {
-    Json(state.skills.read().await.clone())
+    Json(listed(state.skills.read().await.clone()))
 }
 
 async fn reload_skills(State(state): State<AppState>) -> Json<Vec<SkillManifest>> {
     let extra = state.config.read().await.extra_skill_dirs.clone();
     let refreshed = skills::loader::discover_skills(&state.project_root, &extra);
     *state.skills.write().await = refreshed.clone();
-    Json(refreshed)
+    Json(listed(refreshed))
 }
 
 #[derive(Deserialize)]
@@ -318,7 +324,7 @@ async fn add_skill_path(
     }
     let refreshed = skills::loader::discover_skills(&state.project_root, &cfg.extra_skill_dirs);
     *state.skills.write().await = refreshed.clone();
-    Ok(Json(refreshed))
+    Ok(Json(listed(refreshed)))
 }
 
 async fn upload_media(
@@ -434,6 +440,7 @@ async fn spawn_cutcraft_job(
     state.jobs.write().await.insert(job_id.clone(), job.clone());
     let _ = state.job_tx.send(job.clone());
 
+    let skills_snapshot = state.skills.read().await.clone();
     let reference = match req.options.get("reference_id").and_then(|v| v.as_str()) {
         Some(id) => state.references.get(id).await,
         None => None,
@@ -446,6 +453,7 @@ async fn spawn_cutcraft_job(
         config: cfg,
         usage: state.usage.clone(),
         reference,
+        knowledge: Arc::new(agent::prompts::PromptKnowledge::from_skills(&skills_snapshot)),
     };
 
     tokio::spawn(async move {
@@ -587,7 +595,7 @@ async fn send_to_premiere(
 }
 
 async fn list_styles() -> Json<&'static [pipeline::edit_planner::EditStyle]> {
-    Json(pipeline::edit_planner::EDIT_STYLES)
+    Json(pipeline::edit_planner::edit_styles())
 }
 
 async fn list_references(State(state): State<AppState>) -> Json<Vec<reference::ReferenceRecord>> {
@@ -890,10 +898,12 @@ async fn post_thread_message(
 
     let media = threads::inspect_media(&thread.local_files).await;
     let cfg = state.config.read().await.clone();
+    let knowledge = agent::prompts::PromptKnowledge::from_skills(&state.skills.read().await);
     let outcome = agent::runtime::run_director_turn(
         &thread,
         &req,
         &media,
+        &knowledge,
         &cfg,
         Some(&state.usage),
     )
@@ -961,9 +971,10 @@ async fn post_thread_message(
             thread.latest_blueprint = Some(blueprint.clone());
 
             let skills_list = state.skills.read().await.clone();
+            let pipeline = if thread.reference_id.is_some() { "reference-edit" } else { "edit" };
             let skill = skills_list
                 .iter()
-                .find(|s| s.builtin_pipeline.as_deref() == Some("edit"))
+                .find(|s| s.builtin_pipeline.as_deref() == Some(pipeline))
                 .cloned()
                 .or_else(|| skills_list.into_iter().next())
                 .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Edit skill missing".to_string()))?;
@@ -1203,13 +1214,62 @@ mod tests {
     fn test_skill_discovery_finds_builtin_skills() {
         let root = resolve_project_root();
         let found = skills::loader::discover_skills(&root, &[]);
-        assert!(found.iter().any(|s| s.id == "reel-recreate"));
-        assert!(found.iter().any(|s| s.id == "movie-edit"));
-        assert!(found.iter().any(|s| s.id == "horror-edit"));
-        assert!(found.iter().any(|s| s.id == "dark-psychology"));
-        assert!(found.iter().any(|s| s.id == "ai-pov-story"));
-        assert!(found.iter().any(|s| s.id == "smart-clean"));
-        assert!(found.iter().any(|s| s.id == "craftee-flims"));
+        for id in ["edit", "reel-recreate", "reference-edit", "smart-clean", "auto-captions", "match-cut", "craftee-flims"] {
+            assert!(found.iter().any(|s| s.id == id), "missing skill {id}");
+        }
+    }
+
+    #[test]
+    fn the_17_overlapping_skills_are_collapsed_into_a_conductor_and_six_specialists() {
+        let root = resolve_project_root();
+        let found = skills::loader::discover_skills(&root, &[]);
+        for retired in [
+            "velocity", "smooth", "cinematic", "hype", "aesthetic", "amv", "meme-edit", "story-edit",
+            "dark-psych", "edit-velocity", "edit-badass", "edit-emotional", "edit-flow", "movie-edit",
+            "horror-edit", "dark-psychology", "ai-pov-story",
+        ] {
+            assert!(!found.iter().any(|s| s.id == retired), "{retired} should be a style file now");
+        }
+        let conductor = found.iter().find(|s| s.id == "reference-edit").expect("conductor");
+        assert_eq!(conductor.role, "conductor");
+        assert_eq!(
+            conductor.specialists,
+            ["deconstruct", "audio-id", "brief", "source-clips", "cast-compile", "verify"]
+        );
+        for id in &conductor.specialists {
+            let s = found.iter().find(|s| &s.id == id).unwrap_or_else(|| panic!("specialist {id}"));
+            assert_eq!(s.role, "specialist");
+            assert!(!s.is_entry_point(), "{id} has no pipeline yet, so it is not runnable");
+        }
+        let bible = found.iter().find(|s| s.id == "_director").expect("director bible");
+        assert!(bible.is_bible() && !bible.is_entry_point());
+        assert!(bible.instructions_markdown.contains("## Originality"));
+    }
+
+    #[test]
+    fn retired_slash_commands_and_the_planner_route_to_the_edit_skill() {
+        let root = resolve_project_root();
+        let found = skills::loader::discover_skills(&root, &[]);
+        let pick = |msg: &str, reference: bool| {
+            let mut options = HashMap::new();
+            if reference {
+                options.insert("reference_id".to_string(), serde_json::json!("abc12345"));
+            }
+            let req = ChatRunRequest {
+                message: msg.to_string(),
+                skill_id: None,
+                model: None,
+                media_urls: vec![],
+                local_files: vec!["/tmp/a.mp4".into()],
+                options,
+            };
+            agent::runtime::pick_skill_for_tests(&req, &found)
+        };
+        assert_eq!(pick("/horror-edit make it scary", false), "edit");
+        assert_eq!(pick("/edit-flow", false), "edit");
+        assert_eq!(pick("dark psychology quotes", false), "edit");
+        assert_eq!(pick("make it pop", true), "reference-edit");
+        assert_eq!(pick("remove the silence", false), "smart-clean");
     }
 }
 

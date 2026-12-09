@@ -1,0 +1,68 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "cinematic",
+  "order": 5,
+  "label": "Cinema Hook",
+  "tagline": "Full-bleed 9:16 cinema grade, word-pop captions, wave ripple & mirror whips",
+  "summary": "Movie/TV edit with a slow build, light-leak dissolves, then hard beat-locked hits and flashes.",
+  "editorial_notes": "1. **Pure-Rust Clip Mining (`clip_miner`)** streams `96×54 @ 4fps` RGB frames + `8kHz` audio RMS via `ffmpeg` to extract the top 12 to 24 highest-drama hero moments (`dark_cinematic`, `moody_contrast`, `bright_action`, center-third salience, flash peaks) with full-timeline diversity.\n2. **Ultra-Compact Shot Sheet (<350 tokens)** feeds a pipe-delimited `ClipSheet` to `gemini-4-hydrogen-high` (or any configured model) to select cut order, tension buildup shots, beat-drop velocity hits, and climax hero outro.\n3. **Audio Beat & Drop Sync** detects BPM, strong onsets, and the primary beat drop, locking Act 1 buildup (`1.4s to 2.1s` creeping zooms) → `Dip to Black` → Act 2 rapid `0.45s to 0.90s` beat-drop punch-ins & `speed_ramp` velocity hits → Act 3 hero outro.\n4. **Smart 9:16 Framing** auto cover-scales 16:9 (`178%` on 1080p) and `2.39:1` cinemascope footage cleanly with zero black bars.",
+  "select": {
+    "aliases": [
+      "movie",
+      "movie_edit",
+      "tv",
+      "cinema"
+    ],
+    "legacy_slash": [
+      "/cinematic",
+      "/movie-edit"
+    ],
+    "infer_priority": 140,
+    "infer_keywords": [
+      "cinematic",
+      "movie",
+      "film",
+      "series",
+      "tv show",
+      "trailer",
+      "dialogue"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#0a151b",
+      "#c9854c",
+      "#ffc478"
+    ],
+    "framing_label": "Full 9:16 edge-to-edge cinema crop",
+    "grade_summary": "Warm highlights · deep teal shadows · 35mm grain",
+    "pace_summary": "1.6s tension build → 0.85s beat-locked hits & ripples",
+    "caption_style_label": "Borderless word-by-word pop (never covers faces)"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 2.4,
+    "post_shot_sec": 0.62,
+    "drop_ratio": 0.42,
+    "target_sec": 42.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "flash",
+    "post": [
+      "cut",
+      "cut",
+      "punch",
+      "cut",
+      "bloom_flash",
+      "cut"
+    ],
+    "ramps": true,
+    "phrase_bursts": true,
+    "legacy_preset": "movie_edit"
+  },
+  "audio": {
+    "whoosh_db": -11.0,
+    "sting_on_drop": false
+  }
+}

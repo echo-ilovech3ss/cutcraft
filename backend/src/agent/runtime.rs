@@ -1,3 +1,4 @@
+use crate::agent::prompts::PromptKnowledge;
 use crate::config::{AppConfig, IntelligenceMode, ModelPreset, ProviderKind};
 use crate::models::{ChatRunRequest, ReferenceAnalysis, SkillManifest};
 use crate::usage::{UsageEvent, UsageTracker};
@@ -1056,20 +1057,20 @@ pub async fn plan_request(
 
     let skill_catalog: String = skills
         .iter()
+        .filter(|s| s.is_entry_point())
         .map(|s| format!("- {} ({}): {}", s.id, s.slash_command, s.description))
         .collect::<Vec<_>>()
         .join("\n");
 
+    let knowledge = PromptKnowledge::from_skills(skills);
     let active_skill_notes = explicit_skill
-        .map(|s| {
-            let truncated: String = s.instructions_markdown.chars().take(1200).collect();
-            format!("\nActive skill instructions ({}):\n{}\n", s.name, truncated)
-        })
+        .map(|s| knowledge.active_skill_notes(s, 3000))
         .unwrap_or_default();
+    let house_rules = knowledge.block(&["Mission", "Originality"], &[], 1600);
 
     let system_prompt = format!(
         "You are CutCraft's editing planner driving a frame-accurate Rust Premiere Pro engine.\n\
-         Available skills:\n{skill_catalog}\n{active_skill_notes}\n\
+         Available skills:\n{skill_catalog}\n{active_skill_notes}{house_rules}\n\
          Respond ONLY with valid JSON (no markdown fences):\n\
          {{\"skill_id\":\"...\",\"sequence_name\":\"Short_Safe_Name\",\"assistant_intro\":\"1 concise sentence\",\"scenes\":[\"optional storyboard beats\"]}}"
     );
@@ -1096,7 +1097,7 @@ pub async fn plan_request(
                     .or_else(|| {
                         skills
                             .iter()
-                            .find(|s| s.id == chosen || s.slash_command == chosen)
+                            .find(|s| s.is_entry_point() && (s.id == chosen || s.slash_command == chosen))
                             .map(|s| s.id.clone())
                     })
                     .unwrap_or_else(|| heuristic_pick_skill(req, skills).id.clone());
@@ -1122,6 +1123,7 @@ pub async fn plan_request(
 pub async fn direct_timeline(
     req: &ChatRunRequest,
     analysis: &ReferenceAnalysis,
+    knowledge: &PromptKnowledge,
     config: &AppConfig,
     job_id: &str,
     usage_tracker: Option<&UsageTracker>,
@@ -1163,14 +1165,19 @@ pub async fn direct_timeline(
         keyframes.push(kf);
     }
 
-    let system_prompt = "You are a senior Premiere Pro short-form film editor and creative director.\n\
+    let house_rules = knowledge.block(
+        &["Taste", "Pacing and cuts", "Text and captions", "Originality"],
+        &["cast-compile"],
+        2400,
+    );
+    let system_prompt = format!("You are a senior Premiere Pro short-form film editor and creative director.\n\
         You are given frame-accurate Rust telemetry (shots, BPM, beats, captions), sample shot keyframes, and when present a 4x4 multi-frame motion filmstrip (`motion_sheet.jpg`, showing 4 consecutive frames spaced 100ms apart per cut so you can see animations and camera motion).\n\
         Design an intentional, fast-changing animated edit by returning ONLY valid JSON matching:\n\
-        {\n\
+        {{\n\
           \"sequence_name\": \"Descriptive_Sequence_Name\",\n\
           \"director_notes\": \"1-2 sentences describing pacing and visual direction\",\n\
           \"shot_overrides\": [\n\
-            {\n\
+            {{\n\
               \"shot_index\": 0,\n\
               \"keep\": true,\n\
               \"clip_label\": \"Hook_Opener\",\n\
@@ -1180,9 +1187,9 @@ pub async fn direct_timeline(
               \"transition\": \"none | cross_dissolve | dip_to_black\",\n\
               \"add_v2_accent\": false,\n\
               \"comment\": \"why this cut works\"\n\
-            }\n\
+            }}\n\
           ]\n\
-        }";
+        }}{house_rules}");
 
     let user_prompt = format!(
         "User direction: {}\n\nVideo: {}x{} @ {:.2}fps, duration {:.2}s, BPM {:.1}, {} beats, {} captions.\nDetected shots:\n{}",
@@ -1200,7 +1207,7 @@ pub async fn direct_timeline(
     match call_llm_tracked(
         &preset,
         api_key,
-        system_prompt,
+        &system_prompt,
         &user_prompt,
         &keyframes,
         1800,
@@ -1240,6 +1247,7 @@ pub async fn curate_clip_sheet(
     bpm: f64,
     duration_hint: f64,
     sheet_images: &[String],
+    knowledge: &PromptKnowledge,
     config: &AppConfig,
     job_id: &str,
     usage_tracker: Option<&UsageTracker>,
@@ -1258,6 +1266,11 @@ pub async fn curate_clip_sheet(
     } else {
         ""
     };
+    let house_rules = knowledge.block(
+        &["Taste", "Pacing and cuts", "Originality"],
+        &["source-clips", "cast-compile"],
+        2400,
+    );
     let system_prompt = format!(
         "You are an elite viral film/TV After Effects editor architecting a high-retention `{style_preset}` Scene-to-Drop Short/Reel.{vision_note}\n\
          You are given a chronological SCENE_SCRIPT (spoken episode lines with exact `[start-end]` timestamps) and a visual HERO SHOT SHEET (`#00..#35`).\n\
@@ -1271,7 +1284,7 @@ pub async fn curate_clip_sheet(
          - Set `target_duration_sec` to roughly `scene_duration + 18.0` (42.0 to 58.0s).\n\
          - Leave `top_title`, `bottom_tag`, and `hook_captions` empty (center-chest glowing neon captions auto-sync verbatim to the actor's speech).\n\
          Respond ONLY with valid JSON:\n\
-         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence scene-to-drop arc\",\"story_beats\":[{{\"start_sec\":122.5,\"end_sec\":146.1,\"role\":\"scene_to_drop\"}}],\"selected_indices\":[0,2,5,8,11,14,17,19,22],\"target_duration_sec\":46.0,\"director_notes\":\"1-2 crisp sentences on drop alignment, pacing and grade\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}"
+         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence scene-to-drop arc\",\"story_beats\":[{{\"start_sec\":122.5,\"end_sec\":146.1,\"role\":\"scene_to_drop\"}}],\"selected_indices\":[0,2,5,8,11,14,17,19,22],\"target_duration_sec\":46.0,\"director_notes\":\"1-2 crisp sentences on drop alignment, pacing and grade\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}{house_rules}"
     );
 
     let user_prompt = format!(
@@ -1319,6 +1332,7 @@ pub async fn perceive_for_edit(
     media: &[String],
     src_dur: f64,
     n_cands: usize,
+    knowledge: &PromptKnowledge,
     config: &AppConfig,
     job_id: &str,
     usage_tracker: Option<&UsageTracker>,
@@ -1329,6 +1343,7 @@ pub async fn perceive_for_edit(
     }
     let api_key = config.resolve_api_key(&preset);
     let kinds = crate::pipeline::edit_grammar::MOMENT_KINDS.join("|");
+    let house_rules = knowledge.block(&["Perception rules", "Originality"], &[], 1800);
     let system_prompt = format!(
         "You are the PERCEPTION stage of a professional fan-edit pipeline (anime / film / TV character edits like the big edit channels).\n\
          You do NOT edit. Deterministic code owns cuts, beat sync, speed ramps and effects. Your only job is to understand the story and report facts precisely.\n\
@@ -1344,7 +1359,7 @@ pub async fn perceive_for_edit(
          - moments: up to 12 additional source-time spans (not necessarily in the sheet) that matter to the character, with kind, intensity, character, face_visible and a 6-12 word why.\n\
          - Never invent timestamps outside the media; never quote lines that are not in SCENE_SCRIPT.\n\
          Respond ONLY with JSON:\n\
-         {{\"focus_character\":\"Name\",\"edit_thesis\":\"...\",\"hook\":{{\"start_sec\":0.0,\"end_sec\":0.0}},\"shot_tags\":[{{\"index\":0,\"kind\":\"fight\",\"intensity\":0.8,\"focus\":true,\"reject\":false}}],\"climax_index\":0,\"outro_index\":0,\"moments\":[{{\"start_sec\":0.0,\"end_sec\":0.0,\"kind\":\"fight\",\"intensity\":0.9,\"character\":\"Name\",\"face_visible\":true,\"why\":\"...\"}}]}}"
+         {{\"focus_character\":\"Name\",\"edit_thesis\":\"...\",\"hook\":{{\"start_sec\":0.0,\"end_sec\":0.0}},\"shot_tags\":[{{\"index\":0,\"kind\":\"fight\",\"intensity\":0.8,\"focus\":true,\"reject\":false}}],\"climax_index\":0,\"outro_index\":0,\"moments\":[{{\"start_sec\":0.0,\"end_sec\":0.0,\"kind\":\"fight\",\"intensity\":0.9,\"character\":\"Name\",\"face_visible\":true,\"why\":\"...\"}}]}}{house_rules}"
     );
     let user_prompt = format!(
         "User brief: {}\n\n{}\n{}\n\nThere are {} hero shots (#00..#{:02}). Return a shot_tags entry for EVERY one of them.",
@@ -1396,7 +1411,10 @@ fn resolve_explicit_skill<'a>(
     skills: &'a [SkillManifest],
 ) -> Option<&'a SkillManifest> {
     if let Some(id) = &req.skill_id {
-        if let Some(s) = skills.iter().find(|s| &s.id == id || &s.slash_command == id) {
+        if let Some(s) = skills
+            .iter()
+            .find(|s| s.is_entry_point() && (&s.id == id || &s.slash_command == id))
+        {
             return Some(s);
         }
     }
@@ -1408,9 +1426,16 @@ fn resolve_explicit_skill<'a>(
     }
     let lower = req.message.to_lowercase();
     for s in skills {
-        if lower.contains(&s.slash_command.to_lowercase()) {
+        if s.is_entry_point() && !s.slash_command.is_empty() && lower.contains(&s.slash_command.to_lowercase()) {
             return Some(s);
         }
+    }
+    // Retired style commands such as `/horror-edit` now run the seamless edit in that style.
+    let retired = lower
+        .split_whitespace()
+        .any(|t| crate::pipeline::style_registry::registry().style_for_slash(t).is_some());
+    if retired {
+        return skills.iter().find(|s| s.builtin_pipeline.as_deref() == Some("edit"));
     }
     None
 }
@@ -1421,29 +1446,17 @@ fn heuristic_pick_skill<'a>(
 ) -> &'a SkillManifest {
     let lower = req.message.to_lowercase();
     let has_files = !req.local_files.is_empty();
-    let style_skill = |style: &str| -> &'static str {
-        match style {
-            "velocity" => "velocity",
-            "smooth" => "smooth",
-            "cinematic" => "cinematic",
-            "hype" => "hype",
-            "aesthetic" => "aesthetic",
-            "anime" => "amv",
-            "meme" => "meme-edit",
-            "story" => "story-edit",
-            _ => "edit",
-        }
-    };
-    let target = if req.options.contains_key("style") {
+    let has_reference = req
+        .options
+        .get("reference_id")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+    // Every look (horror, dark psych, story, cinematic and so on) is a style of the seamless
+    // edit. The style is resolved later from the options or the message.
+    let target = if has_reference {
+        "reference-edit"
+    } else if req.options.contains_key("style") {
         "edit"
-    } else if lower.contains("horror") || lower.contains("scary") || lower.contains("creepy") {
-        "horror-edit"
-    } else if lower.contains("dark psych") || lower.contains("stoic") || lower.contains("manipulat") {
-        "dark-psychology"
-    } else if lower.contains("lantern") {
-        "movie-edit"
-    } else if lower.contains("history") || lower.contains("mythology") {
-        "ai-pov-story"
     } else if lower.contains("silence") || lower.contains("dead air") || lower.contains("smart clean") {
         "smart-clean"
     } else if lower.contains("caption") || lower.contains("subtitle") || lower.contains("srt") {
@@ -1452,8 +1465,8 @@ fn heuristic_pick_skill<'a>(
         "match-cut"
     } else if lower.contains("craftee") || lower.contains("roblox") {
         "craftee-flims"
-    } else if let Some(style) = crate::pipeline::edit_planner::infer_style(&lower) {
-        style_skill(style)
+    } else if crate::pipeline::edit_planner::infer_style(&lower).is_some() {
+        "edit"
     } else if lower.contains("recreate") || lower.contains("like this reel") || (!has_files && lower.contains("http")) {
         "reel-recreate"
     } else if has_files || lower.contains("edit") {
@@ -1464,9 +1477,18 @@ fn heuristic_pick_skill<'a>(
 
     skills
         .iter()
-        .find(|s| s.id == target)
-        .or_else(|| skills.first())
+        .find(|s| s.id == target && s.is_entry_point())
+        .or_else(|| skills.iter().find(|s| s.is_entry_point()))
         .expect("At least one built-in skill must exist")
+}
+
+/// Skill the deterministic router picks for a request. Exposed so tests can check routing.
+#[cfg(test)]
+pub fn pick_skill_for_tests(req: &ChatRunRequest, skills: &[SkillManifest]) -> String {
+    resolve_explicit_skill(req, skills)
+        .unwrap_or_else(|| heuristic_pick_skill(req, skills))
+        .id
+        .clone()
 }
 
 fn read_image_base64(path: &str) -> Option<String> {
@@ -1544,6 +1566,7 @@ pub async fn run_director_turn(
     thread: &crate::threads::DirectorThread,
     req: &crate::threads::ThreadMessageRequest,
     media: &crate::threads::MediaInspection,
+    knowledge: &PromptKnowledge,
     config: &AppConfig,
     usage_tracker: Option<&UsageTracker>,
 ) -> DirectorTurnOutcome {
@@ -1671,6 +1694,16 @@ pub async fn run_director_turn(
         .map(|m| format!("{}: {}", m.role, truncate(&m.text, 160)))
         .collect();
 
+    let house_rules = knowledge.block(
+        &["Mission", "Taste", "Interview rules", "Originality"],
+        &["brief"],
+        2600,
+    );
+    let reference_note = if thread.reference_id.is_some() {
+        "Reference video attached: yes. The reference sets aspect ratio, length and cut rhythm, so do not ask about them."
+    } else {
+        "Reference video attached: no. Rules that mention the reference apply only when one is attached."
+    };
     let system_prompt = format!(
         "You are CutCraft's interactive AI Video Director (like T3 Code for short-form edits).\n\
          All 10 styles use full-bleed 9:16 CapCut-style cuts (rebound swing, liquid wave ripple, bloom flash, radial zoom-blur, whip mirror), ghost beat trails, real studio SFX/music, and borderless kinetic captions:\n\
@@ -1679,13 +1712,14 @@ pub async fn run_director_turn(
          Subtitle hook quotes found: {}\n\
          Music attached/URL: {}\n\
          Recent thread: {}\n\
+         {reference_note}\n\
          Should ask clarifying questions if creative direction is open? {}\n\
          RULES:\n\
          - If creative direction is open (and should_ask=true), return ONLY JSON with action='ask' and 1-3 crisp multiple-choice questions tailored to the actual clips/quotes (e.g. style, audio/dialogue vs beat, kinetic captions). Put the best option first with recommended=true.\n\
          - Otherwise (user answered questions, gave clear style+direction, or asked for a revision), return ONLY JSON with action='build' and the exact resolved blueprint.\n\
          JSON schemas:\n\
          ASK: {{\"action\":\"ask\",\"reply\":\"1-2 crisp sentences\",\"questions\":[{{\"id\":\"style\",\"header\":\"Edit Style\",\"question\":\"...\",\"multi_select\":false,\"options\":[{{\"label\":\"...\",\"value\":\"velocity\",\"description\":\"...\",\"recommended\":true}}]}}]}}\n\
-         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"1-2 sentences on story dialogue flow, cut rhythm and grade\",\"sequence_name\":\"Short_Safe_Name\"}}",
+         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"1-2 sentences on story dialogue flow, cut rhythm and grade\",\"sequence_name\":\"Short_Safe_Name\"}}{house_rules}",
         clips_summary.join("; "),
         quotes_summary,
         if has_music_input { "yes" } else { "no" },

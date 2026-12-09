@@ -1,0 +1,64 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "aesthetic",
+  "order": 9,
+  "label": "Sad / Aesthetic",
+  "tagline": "Full-bleed dreamy halation, bloom dissolves, wave ripple & lyric pops",
+  "summary": "Dreamy glow dissolves, halation, film grain and slow drifting shots.",
+  "select": {
+    "aliases": [
+      "sad",
+      "lofi"
+    ],
+    "legacy_slash": [
+      "/aesthetic"
+    ],
+    "infer_priority": 90,
+    "infer_keywords": [
+      "aesthetic",
+      "dreamy",
+      "soft",
+      "lofi",
+      "vibe",
+      "sad",
+      "nostalg"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#1d1624",
+      "#705d82",
+      "#ffb6c1"
+    ],
+    "framing_label": "Full 9:16 dreamy bloom grade",
+    "grade_summary": "Lifted pastel blacks · dreamy bloom · 35mm grain",
+    "pace_summary": "2.0s holds → 1.15s glowing dissolves & wave ripples",
+    "caption_style_label": "Soft serif word-by-word borderless lyrics"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 2.0,
+    "post_shot_sec": 1.15,
+    "drop_ratio": 0.17,
+    "target_sec": 64.0,
+    "pre": [
+      "bloom_flash",
+      "dissolve",
+      "blur"
+    ],
+    "drop": "bloom_flash",
+    "post": [
+      "bloom_flash",
+      "wave_ripple",
+      "dissolve",
+      "zoom_out"
+    ],
+    "ramps": false,
+    "phrase_bursts": false,
+    "legacy_preset": "dark_psychology"
+  },
+  "audio": {
+    "whoosh_db": -16.0,
+    "sting_on_drop": false
+  }
+}

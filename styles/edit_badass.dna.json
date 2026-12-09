@@ -1,0 +1,56 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "edit_badass",
+  "order": 1,
+  "label": "Channel: Badass / Villain Edit",
+  "tagline": "Defining line -> letterbox-slam drop -> 1-beat cuts with downbeat shakes -> slow-mo face outro",
+  "summary": "Movie and TV badass character edit: defining line, letterbox-slam drop, 1-beat cuts with downbeat shakes, slow-motion face outro.",
+  "channel_archetype": "badass",
+  "select": {
+    "aliases": [
+      "badass",
+      "villain"
+    ],
+    "legacy_slash": [
+      "/edit-badass"
+    ],
+    "infer_priority": 20,
+    "infer_keywords": [
+      "badass",
+      "villain",
+      "built different"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#07090b",
+      "#3a2a1c",
+      "#ffb347"
+    ],
+    "framing_label": "Per-shot face-tracked 4:5 / 1:1",
+    "grade_summary": "Teal/orange · high contrast",
+    "pace_summary": "1-beat cuts, ramps every 2nd shot",
+    "caption_style_label": "Hook line captions + name title"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 0.9,
+    "post_shot_sec": 0.45,
+    "drop_ratio": 0.3,
+    "target_sec": 26.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "cut",
+    "post": [
+      "cut"
+    ],
+    "ramps": true,
+    "phrase_bursts": false,
+    "legacy_preset": "movie_edit"
+  },
+  "audio": {
+    "whoosh_db": -12.0,
+    "sting_on_drop": false
+  }
+}

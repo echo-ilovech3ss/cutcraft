@@ -1,0 +1,68 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "dark_psych",
+  "order": 6,
+  "label": "Dark Psych / Sigma",
+  "tagline": "Full-bleed moody contrast, red+white header, wave-ripple & zoom-blur hits",
+  "summary": "Viral dark psychology and stoic edit: #000 canvas, centered vignetted 4:3 frame, white and crimson title, black dips.",
+  "editorial_notes": "1. **Moody Contrast Clip Mining (`clip_miner`)** extracts dark, high-contrast B-roll (`moody_contrast`, `dark_cinematic`, `horror_shadow`) from cinema packs, monochrome footage, or atmospheric stock clips with zero token waste.\n2. **1.8s Retention Reset Rhythm**:\n   - **Act 1: Hook & Setup (`1.6s to 2.0s` resets)**: Clean `1.8s` average visual resets with hypnotic `+10%` creeping zoom-ins and subtle `Cross Dissolve` blends to keep viewers locked past the 3-second swipe mark.\n   - **Act 2: Thesis Escalation (`0.85s to 1.50s` beats)**: Tighter rhythmic cuts (`+10%` subtle punch-ins) aligned to narration emphasis and dark ambient/phonk beats.\n   - **Act 3: Mic-Drop Outro**: Calm `2.2s` visual hold for the closing takeaway.\n3. **Captions & Sound Design**: Pairs word-timed bold center captions (`.srt`) with whoosh transition cues, low sub-bass hits, and `ae_fx=vignette,contrast,film_grain` styling tags.",
+  "select": {
+    "aliases": [
+      "dark_psychology",
+      "dark-psych",
+      "sigma",
+      "stoic",
+      "stoicism"
+    ],
+    "legacy_slash": [
+      "/dark-psych",
+      "/dark-psychology"
+    ],
+    "infer_priority": 50,
+    "infer_keywords": [
+      "dark psych",
+      "dark_psych",
+      "sigma",
+      "stoic",
+      "psychology",
+      "manipulat"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#050507",
+      "#1e1f26",
+      "#e62e2d"
+    ],
+    "framing_label": "Full 9:16 moody vignette",
+    "grade_summary": "Dark vignette · crushed shadows · B&W drop option",
+    "pace_summary": "1.4s → 0.95s hypnotic cuts · bloom & blur hits",
+    "caption_style_label": "White + crimson serif title & borderless captions"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 2.4,
+    "post_shot_sec": 0.64,
+    "drop_ratio": 0.44,
+    "target_sec": 44.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "flash",
+    "post": [
+      "cut",
+      "cut",
+      "punch",
+      "cut",
+      "zoom_blur",
+      "cut"
+    ],
+    "ramps": false,
+    "phrase_bursts": false,
+    "legacy_preset": "dark_psychology"
+  },
+  "audio": {
+    "whoosh_db": -12.0,
+    "sting_on_drop": false
+  }
+}

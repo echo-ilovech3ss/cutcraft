@@ -1,0 +1,56 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "edit_emotional",
+  "order": 2,
+  "label": "Channel: Sad / Emotional Edit",
+  "tagline": "B&W defining line -> slow 4-beat holds in twixtor slow-mo -> film burns & glow -> name on the outro",
+  "summary": "Emotional character-arc edit: B&W defining line, slow 4-beat twixtor holds, glow and film burns, name title on the outro.",
+  "channel_archetype": "emotional",
+  "select": {
+    "aliases": [
+      "emotional",
+      "sad_edit"
+    ],
+    "legacy_slash": [
+      "/edit-emotional"
+    ],
+    "infer_priority": 30,
+    "infer_keywords": [
+      "sad edit",
+      "emotional edit",
+      "character arc"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#120f14",
+      "#5b4a5e",
+      "#ffd1a8"
+    ],
+    "framing_label": "Per-shot face-tracked 4:5 / 1:1",
+    "grade_summary": "Warm faded · halation · B&W bookends",
+    "pace_summary": "2-4 beat holds, twixtor 0.32x",
+    "caption_style_label": "Hook line captions + outro name"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 0.9,
+    "post_shot_sec": 0.45,
+    "drop_ratio": 0.3,
+    "target_sec": 30.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "cut",
+    "post": [
+      "cut"
+    ],
+    "ramps": false,
+    "phrase_bursts": false,
+    "legacy_preset": "dark_psychology"
+  },
+  "audio": {
+    "whoosh_db": -12.0,
+    "sting_on_drop": false
+  }
+}

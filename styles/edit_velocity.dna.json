@@ -1,0 +1,61 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "edit_velocity",
+  "order": 0,
+  "label": "Channel: Velocity Character Edit",
+  "tagline": "Hook line -> flicker build -> flash/impact drop -> beat-locked velocity ramps, shakes & RGB hits -> twixtor outro",
+  "summary": "Edit-channel velocity character edit: the character's defining line as the hook, flicker build, flash and impact drop, beat-locked velocity ramps with shakes and RGB hits, twixtor outro.",
+  "channel_archetype": "velocity",
+  "select": {
+    "aliases": [
+      "channel",
+      "character",
+      "char_edit",
+      "edit"
+    ],
+    "legacy_slash": [
+      "/edit-velocity"
+    ],
+    "infer_priority": 10,
+    "infer_keywords": [
+      "character edit",
+      "channel edit",
+      "edit channel",
+      "fan edit",
+      "aiden",
+      "xenoz"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#05080c",
+      "#1b2a36",
+      "#ff2d2d"
+    ],
+    "framing_label": "Per-shot face-tracked 4:5 / 1:1",
+    "grade_summary": "Crushed teal shadows · B&W hook & outro",
+    "pace_summary": "1-beat cuts, half-beat doubles, ramp hit on every cut",
+    "caption_style_label": "Hook line captions + kinetic name title"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 0.9,
+    "post_shot_sec": 0.45,
+    "drop_ratio": 0.3,
+    "target_sec": 24.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "cut",
+    "post": [
+      "cut"
+    ],
+    "ramps": true,
+    "phrase_bursts": false,
+    "legacy_preset": "movie_edit"
+  },
+  "audio": {
+    "whoosh_db": -12.0,
+    "sting_on_drop": false
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "dna_version": "style-prior-1",
+  "id": "velocity",
+  "order": 4,
+  "label": "Phonk Velocity",
+  "tagline": "Full-bleed speed ramps, rebound swing, wave ripple & ghost beat trails",
+  "summary": "Phonk-grade velocity edit: hero slow-mo ramps on the hit, whip-blur transitions, drop flash and shake.",
+  "select": {
+    "aliases": [
+      "phonk"
+    ],
+    "legacy_slash": [
+      "/velocity"
+    ],
+    "infer_priority": 60,
+    "infer_keywords": [
+      "velocity",
+      "phonk",
+      "speed ramp",
+      "speedramp"
+    ]
+  },
+  "ui": {
+    "swatch": [
+      "#0d1620",
+      "#274056",
+      "#ff453a"
+    ],
+    "framing_label": "Full 9:16 face-tracked",
+    "grade_summary": "Teal-slate shadows · halation glow · high contrast",
+    "pace_summary": "1.3s buildup → 0.5–0.8s rapid ramps & rebound bursts",
+    "caption_style_label": "Borderless impact pop words + glow"
+  },
+  "planner": {
+    "framing": "fill",
+    "pre_shot_sec": 2.2,
+    "post_shot_sec": 0.56,
+    "drop_ratio": 0.42,
+    "target_sec": 42.0,
+    "pre": [
+      "cut"
+    ],
+    "drop": "flash",
+    "post": [
+      "cut",
+      "cut",
+      "punch",
+      "cut",
+      "zoom_blur",
+      "cut"
+    ],
+    "ramps": true,
+    "phrase_bursts": true,
+    "legacy_preset": "movie_edit"
+  },
+  "audio": {
+    "whoosh_db": -8.0,
+    "sting_on_drop": false
+  }
+}

@@ -1,0 +1,37 @@
+---
+name: Deconstruct
+slash_command: /deconstruct
+description: "Measure a reference video at its native frame rate and write its Edit DNA: shots, camera moves, effects, text layers, watermarks, grade."
+category: Reference Edits
+role: specialist
+tags: [reference, edit-dna, analysis]
+---
+
+# Deconstruct
+
+Turns a reference video into Edit DNA, a JSON document that describes how it was cut. The measurements come from code. A vision model only labels.
+
+## Contract
+
+- Input: the reference file from the reference slot.
+- Output: Edit DNA v1 (`docs/edit-dna.schema.json`):
+  - shot boundaries at the reference's native frame rate,
+  - per shot: camera move (shake, zoom, pan), speed curve, size, subject, action, emotion,
+  - effect events with parameters fitted to the footage: shake, zoom punch, RGB split, flash, flicker,
+  - text layers with timing, position, font class and animation, with handles and watermarks tagged,
+  - the grade and the letterbox,
+  - an `unmatched` list for anything seen but not explained.
+
+## Agent rules
+
+- Label shots with the vocabulary in the director bible. Say unknown when unsure.
+- Tag every watermark, handle, logo and end card as branding. The compiler removes tagged branding.
+- Never invent timing. Report a time only when it is in the measured data.
+- Put anything you cannot fit to a known effect in `unmatched`. Do not drop it and do not guess.
+
+## Implementation
+
+- Measurements: `backend/scripts/deconstruct/` (shot and cut detection, shake and zoom fitting, OCR).
+- Semantic labels: Gemini through `agy`.
+- Schema and Rust types: `backend/src/dna/`.
+- Status: a coarse preview (cut density, shot lengths, tempo) is live in `backend/src/reference.rs`. The full deconstructor is the next phase.
