@@ -180,6 +180,24 @@ pub enum Effect {
     BlurIn { dur: f64, radius: f64 },
     Glow { amount: f64, decay: f64 },
     FilmBurn { dur: f64, alpha: f64 },
+    ShapeLayerBurst { dur: f64, count: u32, color: String, alpha: f64 },
+    TextBehindSubject { text: String, dur: f64, color: String, size_frac: f64, y_frac: f64 },
+    SubtitleCaptions { text: String, dur: f64, color: String, bg_alpha: f64, y_frac: f64 },
+    ShatterParticleBurst { dur: f64, count: u32, color: String, alpha: f64 },
+    FlashZoomBlur { dur: f64, strength: f64, flash_alpha: f64 },
+    DuotoneGrade { dur: f64, shadow_color: String, highlight_color: String, mix: f64 },
+    Text3dExtruded { text: String, dur: f64, color: String, extrude_color: String, depth: f64, behind_subject: bool },
+    GraffitiStickerOverlay { text: String, dur: f64, color: String, x_frac: f64, y_frac: f64, rot_deg: f64 },
+    DirectionalBlurWhip { dur: f64, angle_deg: f64, strength: f64 },
+    Camera3dFlythrough { text: String, dur: f64, tilt_deg: f64, zoom_end: f64, color: String },
+    LightStreakFlare { dur: f64, color: String, angle_deg: f64, alpha: f64 },
+    ZoomBlurPush { dur: f64, strength: f64, flash_alpha: f64 },
+    NeonWriteOnStroke { dur: f64, color: String, thickness: f64, pattern: String },
+    MaskedTextGlowStroke { text: String, dur: f64, color: String, size_frac: f64, y_frac: f64 },
+    MotionTrackedDoodle { dur: f64, color: String, style: String, alpha: f64 },
+    LumaMatteFlash { dur: f64, bg_color: String, fg_color: String, alpha: f64 },
+    RotoscopeCutout { dur: f64, bg_color: String, outline_color: String, outline_px: f64 },
+    Text3dPlaneBurst { text: String, dur: f64, color: String, burst_color: String, tilt_deg: f64 },
 }
 
 impl Effect {
@@ -195,6 +213,24 @@ impl Effect {
             Effect::BlurIn { .. } => "blur_in",
             Effect::Glow { .. } => "glow",
             Effect::FilmBurn { .. } => "film_burn",
+            Effect::ShapeLayerBurst { .. } => "shape_layer_burst",
+            Effect::TextBehindSubject { .. } => "text_behind_subject",
+            Effect::SubtitleCaptions { .. } => "subtitle_captions",
+            Effect::ShatterParticleBurst { .. } => "shatter_particle_burst",
+            Effect::FlashZoomBlur { .. } => "flash_zoom_blur",
+            Effect::DuotoneGrade { .. } => "duotone_grade",
+            Effect::Text3dExtruded { .. } => "text_3d_extruded",
+            Effect::GraffitiStickerOverlay { .. } => "graffiti_sticker_overlay",
+            Effect::DirectionalBlurWhip { .. } => "directional_blur_whip",
+            Effect::Camera3dFlythrough { .. } => "camera_3d_flythrough",
+            Effect::LightStreakFlare { .. } => "light_streak_flare",
+            Effect::ZoomBlurPush { .. } => "zoom_blur_push",
+            Effect::NeonWriteOnStroke { .. } => "neon_write_on_stroke",
+            Effect::MaskedTextGlowStroke { .. } => "masked_text_glow_stroke",
+            Effect::MotionTrackedDoodle { .. } => "motion_tracked_doodle",
+            Effect::LumaMatteFlash { .. } => "luma_matte_flash",
+            Effect::RotoscopeCutout { .. } => "rotoscope_cutout",
+            Effect::Text3dPlaneBurst { .. } => "text_3d_plane_burst",
         }
     }
 
@@ -248,6 +284,90 @@ impl Effect {
             Effect::FilmBurn { dur, alpha } => {
                 within("dur", *dur, 0.1, 3.0)?;
                 within("alpha", *alpha, 0.05, 1.0)
+            }
+            Effect::ShapeLayerBurst { dur, count, alpha, .. } => {
+                within("dur", *dur, 0.05, 2.0)?;
+                within("count", *count as f64, 3.0, 64.0)?;
+                within("alpha", *alpha, 0.05, 1.0)
+            }
+            Effect::TextBehindSubject { dur, size_frac, y_frac, .. } => {
+                within("dur", *dur, 0.1, 10.0)?;
+                within("size_frac", *size_frac, 0.04, 0.35)?;
+                within("y_frac", *y_frac, 0.05, 0.95)
+            }
+            Effect::SubtitleCaptions { dur, bg_alpha, y_frac, .. } => {
+                within("dur", *dur, 0.1, 10.0)?;
+                within("bg_alpha", *bg_alpha, 0.0, 1.0)?;
+                within("y_frac", *y_frac, 0.5, 0.96)
+            }
+            Effect::ShatterParticleBurst { dur, count, alpha, .. } => {
+                within("dur", *dur, 0.05, 2.5)?;
+                within("count", *count as f64, 4.0, 120.0)?;
+                within("alpha", *alpha, 0.05, 1.0)
+            }
+            Effect::FlashZoomBlur { dur, strength, flash_alpha } => {
+                within("dur", *dur, 0.05, 1.5)?;
+                within("strength", *strength, 0.05, 1.0)?;
+                within("flash_alpha", *flash_alpha, 0.05, 1.0)
+            }
+            Effect::DuotoneGrade { dur, mix, .. } => {
+                within("dur", *dur, 0.05, 30.0)?;
+                within("mix", *mix, 0.05, 1.0)
+            }
+            Effect::Text3dExtruded { dur, depth, .. } => {
+                within("dur", *dur, 0.1, 10.0)?;
+                within("depth", *depth, 0.005, 0.08)
+            }
+            Effect::GraffitiStickerOverlay { dur, x_frac, y_frac, rot_deg, .. } => {
+                within("dur", *dur, 0.1, 10.0)?;
+                within("x_frac", *x_frac, 0.0, 1.0)?;
+                within("y_frac", *y_frac, 0.0, 1.0)?;
+                within("rot_deg", *rot_deg, -45.0, 45.0)
+            }
+            Effect::DirectionalBlurWhip { dur, angle_deg, strength } => {
+                within("dur", *dur, 0.05, 1.5)?;
+                within("angle_deg", *angle_deg, -180.0, 180.0)?;
+                within("strength", *strength, 0.01, 0.15)
+            }
+            Effect::Camera3dFlythrough { dur, tilt_deg, zoom_end, .. } => {
+                within("dur", *dur, 0.1, 5.0)?;
+                within("tilt_deg", *tilt_deg, -45.0, 45.0)?;
+                within("zoom_end", *zoom_end, 1.05, 3.5)
+            }
+            Effect::LightStreakFlare { dur, angle_deg, alpha, .. } => {
+                within("dur", *dur, 0.05, 2.5)?;
+                within("angle_deg", *angle_deg, -90.0, 90.0)?;
+                within("alpha", *alpha, 0.05, 1.0)
+            }
+            Effect::ZoomBlurPush { dur, strength, flash_alpha } => {
+                within("dur", *dur, 0.05, 1.5)?;
+                within("strength", *strength, 0.05, 1.0)?;
+                within("flash_alpha", *flash_alpha, 0.0, 1.0)
+            }
+            Effect::NeonWriteOnStroke { dur, thickness, .. } => {
+                within("dur", *dur, 0.1, 5.0)?;
+                within("thickness", *thickness, 0.003, 0.04)
+            }
+            Effect::MaskedTextGlowStroke { dur, size_frac, y_frac, .. } => {
+                within("dur", *dur, 0.1, 10.0)?;
+                within("size_frac", *size_frac, 0.04, 0.35)?;
+                within("y_frac", *y_frac, 0.05, 0.95)
+            }
+            Effect::MotionTrackedDoodle { dur, alpha, .. } => {
+                within("dur", *dur, 0.1, 10.0)?;
+                within("alpha", *alpha, 0.05, 1.0)
+            }
+            Effect::LumaMatteFlash { dur, alpha, .. } => {
+                within("dur", *dur, 0.05, 1.5)?;
+                within("alpha", *alpha, 0.05, 1.0)
+            }
+            Effect::RotoscopeCutout { dur, outline_px, .. } => {
+                within("dur", *dur, 0.1, 15.0)?;
+                within("outline_px", *outline_px, 0.0, 0.02)
+            }
+            Effect::Text3dPlaneBurst { dur, tilt_deg, .. } => {
+                within("dur", *dur, 0.1, 5.0)?;
+                within("tilt_deg", *tilt_deg, -45.0, 45.0)
             }
         }
     }
@@ -712,6 +832,24 @@ mod tests {
             Effect::BlurIn { dur: 0.2, radius: 0.02 },
             Effect::Glow { amount: 0.5, decay: 0.3 },
             Effect::FilmBurn { dur: 0.5, alpha: 0.5 },
+            Effect::ShapeLayerBurst { dur: 0.4, count: 12, color: "#ff2a6d".into(), alpha: 0.85 },
+            Effect::TextBehindSubject { text: "DROP".into(), dur: 1.2, color: "#ffffff".into(), size_frac: 0.16, y_frac: 0.42 },
+            Effect::SubtitleCaptions { text: "run it back".into(), dur: 1.5, color: "#ffffff".into(), bg_alpha: 0.55, y_frac: 0.86 },
+            Effect::ShatterParticleBurst { dur: 0.6, count: 24, color: "#00f0ff".into(), alpha: 0.9 },
+            Effect::FlashZoomBlur { dur: 0.35, strength: 0.6, flash_alpha: 0.75 },
+            Effect::DuotoneGrade { dur: 2.0, shadow_color: "#09040a".into(), highlight_color: "#ff1e6e".into(), mix: 0.85 },
+            Effect::Text3dExtruded { text: "LEVEL UP".into(), dur: 1.4, color: "#ffffff".into(), extrude_color: "#ff1e6e".into(), depth: 0.025, behind_subject: true },
+            Effect::GraffitiStickerOverlay { text: "RAW".into(), dur: 1.0, color: "#ffe600".into(), x_frac: 0.22, y_frac: 0.25, rot_deg: -12.0 },
+            Effect::DirectionalBlurWhip { dur: 0.25, angle_deg: 0.0, strength: 0.06 },
+            Effect::Camera3dFlythrough { text: "ENTER".into(), dur: 1.2, tilt_deg: 18.0, zoom_end: 2.0, color: "#ffffff".into() },
+            Effect::LightStreakFlare { dur: 0.5, color: "#00e5ff".into(), angle_deg: -15.0, alpha: 0.85 },
+            Effect::ZoomBlurPush { dur: 0.3, strength: 0.7, flash_alpha: 0.65 },
+            Effect::NeonWriteOnStroke { dur: 0.9, color: "#39ff14".into(), thickness: 0.012, pattern: "wave".into() },
+            Effect::MaskedTextGlowStroke { text: "VIBE".into(), dur: 1.2, color: "#00f0ff".into(), size_frac: 0.18, y_frac: 0.45 },
+            Effect::MotionTrackedDoodle { dur: 1.5, color: "#ffea00".into(), style: "eye_glow".into(), alpha: 0.9 },
+            Effect::LumaMatteFlash { dur: 0.3, bg_color: "#ffffff".into(), fg_color: "#0b0b0f".into(), alpha: 0.9 },
+            Effect::RotoscopeCutout { dur: 1.6, bg_color: "#1b0029".into(), outline_color: "#ff2a6d".into(), outline_px: 0.006 },
+            Effect::Text3dPlaneBurst { text: "BOOM".into(), dur: 1.1, color: "#ffffff".into(), burst_color: "#ff2a6d".into(), tilt_deg: -16.0 },
         ]
         .iter()
         .map(|e| e.kind().to_string())

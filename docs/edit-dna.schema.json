@@ -191,7 +191,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string" },
-        "type": { "enum": ["zoom_punch", "shake", "flash", "rgb_split", "impact_frame", "flicker", "letterbox", "blur_in", "glow", "film_burn"] },
+        "type": { "enum": ["zoom_punch", "shake", "flash", "rgb_split", "impact_frame", "flicker", "letterbox", "blur_in", "glow", "film_burn", "shape_layer_burst", "text_behind_subject", "subtitle_captions", "shatter_particle_burst", "flash_zoom_blur", "duotone_grade", "text_3d_extruded", "graffiti_sticker_overlay", "directional_blur_whip", "camera_3d_flythrough", "light_streak_flare", "zoom_blur_push", "neon_write_on_stroke", "masked_text_glow_stroke", "motion_tracked_doodle", "luma_matte_flash", "rotoscope_cutout", "text_3d_plane_burst"] },
         "frame": { "type": "integer", "minimum": 0, "description": "First affected frame." },
         "t": { "type": "number", "minimum": 0, "description": "Event start in seconds. Equals frame/fps less a sub-frame offset for flashes, whose first-frame hold depends on it." },
         "shot": { "type": "integer", "minimum": 0 },
@@ -216,7 +216,25 @@
         { "if": { "properties": { "type": { "const": "letterbox" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_letterbox" } } } },
         { "if": { "properties": { "type": { "const": "blur_in" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_blur_in" } } } },
         { "if": { "properties": { "type": { "const": "glow" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_glow" } } } },
-        { "if": { "properties": { "type": { "const": "film_burn" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_film_burn" } } } }
+        { "if": { "properties": { "type": { "const": "film_burn" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_film_burn" } } } },
+        { "if": { "properties": { "type": { "const": "shape_layer_burst" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_shape_layer_burst" } } } },
+        { "if": { "properties": { "type": { "const": "text_behind_subject" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_text_behind_subject" } } } },
+        { "if": { "properties": { "type": { "const": "subtitle_captions" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_subtitle_captions" } } } },
+        { "if": { "properties": { "type": { "const": "shatter_particle_burst" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_shatter_particle_burst" } } } },
+        { "if": { "properties": { "type": { "const": "flash_zoom_blur" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_flash_zoom_blur" } } } },
+        { "if": { "properties": { "type": { "const": "duotone_grade" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_duotone_grade" } } } },
+        { "if": { "properties": { "type": { "const": "text_3d_extruded" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_text_3d_extruded" } } } },
+        { "if": { "properties": { "type": { "const": "graffiti_sticker_overlay" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_graffiti_sticker_overlay" } } } },
+        { "if": { "properties": { "type": { "const": "directional_blur_whip" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_directional_blur_whip" } } } },
+        { "if": { "properties": { "type": { "const": "camera_3d_flythrough" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_camera_3d_flythrough" } } } },
+        { "if": { "properties": { "type": { "const": "light_streak_flare" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_light_streak_flare" } } } },
+        { "if": { "properties": { "type": { "const": "zoom_blur_push" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_zoom_blur_push" } } } },
+        { "if": { "properties": { "type": { "const": "neon_write_on_stroke" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_neon_write_on_stroke" } } } },
+        { "if": { "properties": { "type": { "const": "masked_text_glow_stroke" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_masked_text_glow_stroke" } } } },
+        { "if": { "properties": { "type": { "const": "motion_tracked_doodle" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_motion_tracked_doodle" } } } },
+        { "if": { "properties": { "type": { "const": "luma_matte_flash" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_luma_matte_flash" } } } },
+        { "if": { "properties": { "type": { "const": "rotoscope_cutout" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_rotoscope_cutout" } } } },
+        { "if": { "properties": { "type": { "const": "text_3d_plane_burst" } } }, "then": { "properties": { "params": { "$ref": "#/$defs/p_text_3d_plane_burst" } } } }
       ]
     },
     "p_zoom_punch": {
@@ -273,6 +291,192 @@
       "description": "Warm light leak that rises and falls over `dur` seconds with peak strength `alpha`.",
       "type": "object", "required": ["dur", "alpha"], "additionalProperties": false,
       "properties": { "dur": { "type": "number", "minimum": 0.1, "maximum": 3.0 }, "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 } }
+    },
+    "p_shape_layer_burst": {
+      "description": "Explosive geometric/vector radial burst on beat hit.",
+      "type": "object", "required": ["dur", "count", "color", "alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 2.0 },
+        "count": { "type": "integer", "minimum": 3, "maximum": 64 },
+        "color": { "type": "string" },
+        "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_text_behind_subject": {
+      "description": "Bold display text composited behind the foreground subject mask.",
+      "type": "object", "required": ["text", "dur", "color", "size_frac", "y_frac"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 10.0 },
+        "color": { "type": "string" },
+        "size_frac": { "type": "number", "minimum": 0.04, "maximum": 0.35 },
+        "y_frac": { "type": "number", "minimum": 0.05, "maximum": 0.95 }
+      }
+    },
+    "p_subtitle_captions": {
+      "description": "Clean lyric/dialogue bottom captions with optional dark pill background.",
+      "type": "object", "required": ["text", "dur", "color", "bg_alpha", "y_frac"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 10.0 },
+        "color": { "type": "string" },
+        "bg_alpha": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "y_frac": { "type": "number", "minimum": 0.5, "maximum": 0.96 }
+      }
+    },
+    "p_shatter_particle_burst": {
+      "description": "Shattered geometric shards/particles exploding outward on impact.",
+      "type": "object", "required": ["dur", "count", "color", "alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 2.5 },
+        "count": { "type": "integer", "minimum": 4, "maximum": 120 },
+        "color": { "type": "string" },
+        "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_flash_zoom_blur": {
+      "description": "White flash combined with radial zoom blur transition.",
+      "type": "object", "required": ["dur", "strength", "flash_alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 1.5 },
+        "strength": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
+        "flash_alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_duotone_grade": {
+      "description": "High-contrast 2-color stylised grade parameterized by shadow and highlight colors.",
+      "type": "object", "required": ["dur", "shadow_color", "highlight_color", "mix"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 30.0 },
+        "shadow_color": { "type": "string" },
+        "highlight_color": { "type": "string" },
+        "mix": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_text_3d_extruded": {
+      "description": "3D extruded/beveled perspective title text behind or over subject.",
+      "type": "object", "required": ["text", "dur", "color", "extrude_color", "depth", "behind_subject"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 10.0 },
+        "color": { "type": "string" },
+        "extrude_color": { "type": "string" },
+        "depth": { "type": "number", "minimum": 0.005, "maximum": 0.08 },
+        "behind_subject": { "type": "boolean" }
+      }
+    },
+    "p_graffiti_sticker_overlay": {
+      "description": "Procedural street-graffiti tags and sticker decals composited over frame.",
+      "type": "object", "required": ["text", "dur", "color", "x_frac", "y_frac", "rot_deg"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 10.0 },
+        "color": { "type": "string" },
+        "x_frac": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "y_frac": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "rot_deg": { "type": "number", "minimum": -45.0, "maximum": 45.0 }
+      }
+    },
+    "p_directional_blur_whip": {
+      "description": "High-speed directional motion-blur whip transition.",
+      "type": "object", "required": ["dur", "angle_deg", "strength"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 1.5 },
+        "angle_deg": { "type": "number", "minimum": -180.0, "maximum": 180.0 },
+        "strength": { "type": "number", "minimum": 0.01, "maximum": 0.15 }
+      }
+    },
+    "p_camera_3d_flythrough": {
+      "description": "3D perspective plane/typography camera fly-through via homography.",
+      "type": "object", "required": ["text", "dur", "tilt_deg", "zoom_end", "color"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 5.0 },
+        "tilt_deg": { "type": "number", "minimum": -45.0, "maximum": 45.0 },
+        "zoom_end": { "type": "number", "minimum": 1.05, "maximum": 3.5 },
+        "color": { "type": "string" }
+      }
+    },
+    "p_light_streak_flare": {
+      "description": "Anamorphic neon light streak / flare sweep across frame.",
+      "type": "object", "required": ["dur", "color", "angle_deg", "alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 2.5 },
+        "color": { "type": "string" },
+        "angle_deg": { "type": "number", "minimum": -90.0, "maximum": 90.0 },
+        "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_zoom_blur_push": {
+      "description": "Aggressive radial zoom-blur push into bright flash.",
+      "type": "object", "required": ["dur", "strength", "flash_alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 1.5 },
+        "strength": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
+        "flash_alpha": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "p_neon_write_on_stroke": {
+      "description": "Animated glowing neon stroke drawing onto screen over time.",
+      "type": "object", "required": ["dur", "color", "thickness", "pattern"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 5.0 },
+        "color": { "type": "string" },
+        "thickness": { "type": "number", "minimum": 0.003, "maximum": 0.04 },
+        "pattern": { "type": "string" }
+      }
+    },
+    "p_masked_text_glow_stroke": {
+      "description": "Hollow/outlined glowing typography masked behind the subject.",
+      "type": "object", "required": ["text", "dur", "color", "size_frac", "y_frac"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 10.0 },
+        "color": { "type": "string" },
+        "size_frac": { "type": "number", "minimum": 0.04, "maximum": 0.35 },
+        "y_frac": { "type": "number", "minimum": 0.05, "maximum": 0.95 }
+      }
+    },
+    "p_motion_tracked_doodle": {
+      "description": "Glowing doodles/sparks/eye-glow tracked to subject face or keypoints.",
+      "type": "object", "required": ["dur", "color", "style", "alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 10.0 },
+        "color": { "type": "string" },
+        "style": { "type": "string" },
+        "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_luma_matte_flash": {
+      "description": "Subject silhouette luma-matte flash transition on white/colored backdrop.",
+      "type": "object", "required": ["dur", "bg_color", "fg_color", "alpha"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.05, "maximum": 1.5 },
+        "bg_color": { "type": "string" },
+        "fg_color": { "type": "string" },
+        "alpha": { "type": "number", "minimum": 0.05, "maximum": 1.0 }
+      }
+    },
+    "p_rotoscope_cutout": {
+      "description": "Foreground subject cut-out isolated over stylized/duotone/FX background.",
+      "type": "object", "required": ["dur", "bg_color", "outline_color", "outline_px"], "additionalProperties": false,
+      "properties": {
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 15.0 },
+        "bg_color": { "type": "string" },
+        "outline_color": { "type": "string" },
+        "outline_px": { "type": "number", "minimum": 0.0, "maximum": 0.02 }
+      }
+    },
+    "p_text_3d_plane_burst": {
+      "description": "Angled 3D text plane plus neon radial light burst behind subject.",
+      "type": "object", "required": ["text", "dur", "color", "burst_color", "tilt_deg"], "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "dur": { "type": "number", "minimum": 0.1, "maximum": 5.0 },
+        "color": { "type": "string" },
+        "burst_color": { "type": "string" },
+        "tilt_deg": { "type": "number", "minimum": -45.0, "maximum": 45.0 }
+      }
     },
     "text_layer": {
       "type": "object",

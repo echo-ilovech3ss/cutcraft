@@ -105,6 +105,43 @@ def apply_grade(frame: np.ndarray, grade: Dict[str, Any], lut: Optional[np.ndarr
     return apply_saturation(out, float(grade.get("saturation", 1.0)))
 
 
+def parse_hex_bgr(color: str, default: Tuple[int, int, int] = (255, 255, 255)) -> Tuple[int, int, int]:
+    """Parse '#rrggbb' to (B, G, R) uint8 tuple."""
+    c = str(color or "").strip().lstrip("#")
+    if len(c) == 6:
+        try:
+            r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+            return (b, g, r)
+        except ValueError:
+            pass
+    return default
+
+
+def apply_duotone(
+    frame: np.ndarray,
+    shadow_color: str = "#09040a",
+    highlight_color: str = "#ff1e6e",
+    mix: float = 0.85,
+) -> np.ndarray:
+    """High-contrast 2-color stylised grade parameterized by shadow and highlight hex colors."""
+    m = max(0.0, min(1.0, float(mix)))
+    if m <= 0.01:
+        return frame
+    sb, sg, sr = parse_hex_bgr(shadow_color, (10, 4, 9))
+    hb, hg, hr = parse_hex_bgr(highlight_color, (110, 30, 255))
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    # S-curve contrast boost for punchy duotone separation
+    t = np.clip((gray - 0.12) / 0.76, 0.0, 1.0)
+    t = t * t * (3.0 - 2.0 * t)
+    sh = np.array([sb, sg, sr], dtype=np.float32)
+    hi = np.array([hb, hg, hr], dtype=np.float32)
+    duo = sh[None, None, :] + (hi - sh)[None, None, :] * t[..., None]
+    if m >= 0.99:
+        return np.clip(duo, 0, 255).astype(np.uint8)
+    out = frame.astype(np.float32) * (1.0 - m) + duo * m
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def is_neutral(grade: Dict[str, Any]) -> bool:
     if not grade:
         return True

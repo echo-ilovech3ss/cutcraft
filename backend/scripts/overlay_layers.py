@@ -246,3 +246,40 @@ class BrandLayer:
         if self.sprite is not None:
             blend(frame, self.sprite, self.xy[0], self.xy[1], self.opacity)
         return frame
+
+
+def render_subtitle_caption(
+    frame: np.ndarray,
+    text: str,
+    color: str = "#ffffff",
+    bg_alpha: float = 0.55,
+    y_frac: float = 0.86,
+    opacity: float = 1.0,
+) -> np.ndarray:
+    """Clean lyric/dialogue bottom caption with optional translucent dark pill background."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned or opacity <= 0.01:
+        return frame
+    H, W = frame.shape[:2]
+    size = max(14, int(H * 0.036 / _CAP))
+    font = _font("sans bold", size)
+    max_w = int(W * 0.86)
+    lines = TextLayers._wrap(cleaned, font, max_w)
+    fill = _hex_rgb(color)
+    sprite = _stroked_sprite(lines, font, size, fill, max(2, size // 16), "center")
+    sh, sw = sprite.shape[:2]
+    px = max(0, (W - sw) // 2)
+    py = int(_clamp(y_frac, 0.5, 0.96) * H - sh / 2.0)
+    py = int(_clamp(py, 0, max(0, H - sh)))
+    out = frame.copy()
+    if bg_alpha > 0.01:
+        pad_x = max(10, size // 2)
+        pad_y = max(6, size // 4)
+        x0, y0 = max(0, px - pad_x), max(0, py - pad_y)
+        x1, y1 = min(W, px + sw + pad_x), min(H, py + sh + pad_y)
+        if x1 > x0 and y1 > y0:
+            roi = out[y0:y1, x0:x1].astype(np.float32)
+            a = _clamp(bg_alpha, 0.0, 1.0) * _clamp(opacity, 0.0, 1.0)
+            out[y0:y1, x0:x1] = np.clip(roi * (1.0 - a), 0, 255).astype(np.uint8)
+    blend(out, sprite, px, py, _clamp(opacity, 0.0, 1.0))
+    return out

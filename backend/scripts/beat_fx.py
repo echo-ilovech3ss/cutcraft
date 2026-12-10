@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import grade_ops
+import motion_fx
 
 _FONT_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "assets", "fonts"))
 
@@ -189,6 +190,9 @@ class FxTimeline:
             d = float(e.get("dur", 0.067))
             if 0 <= x < d:
                 frame = impact_frame(frame, invert=x > d * 0.5)
+        # motion-tracked viral edit effects (18 types in motion_fx.py)
+        for e, x in self._active(t, motion_fx.MOTION_FX_TYPES, 0.5):
+            frame = motion_fx.apply_event(frame, e, x)
         # letterbox slam
         for e, x in self._active(t, ("letterbox",), 30.0):
             until = float(e.get("until", float(e.get("t", 0.0)) + 2.0))
