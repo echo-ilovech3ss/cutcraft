@@ -31,6 +31,7 @@ The one skill a user runs to copy the craft of an edit they like. It owns the or
 ## Agent rules
 
 - Run the specialists in order. Do not skip `verify`.
+- Require `deconstruct` to deliver a complete, validated Layer-by-Layer / Shot-by-Shot Effect Breakdown (`shots[].layer_breakdown` + typed `events` + `unmatched`) for every shot/beat. Reject any vague summary and require re-breakdown before compiling.
 - Ask nothing the reference already answers. Ask only through the `brief` skill.
 - Hand each specialist structured data, never prose. Each specialist returns JSON.
 - When a specialist fails, say which one failed and what the user can do. Do not substitute a generic edit.

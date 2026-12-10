@@ -29,6 +29,8 @@ pub struct DirectorEditPlan {
     pub shot_overrides: Vec<ShotOverride>,
     #[serde(default)]
     pub refined_captions: Vec<DirectorCaption>,
+    #[serde(default)]
+    pub shot_breakdowns: Vec<crate::dna::breakdown::ShotLayerBreakdown>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1219,15 +1221,16 @@ pub async fn plan_request(
 
     let knowledge = PromptKnowledge::from_skills(skills);
     let active_skill_notes = explicit_skill
-        .map(|s| knowledge.active_skill_notes(s, 3000))
+        .map(|s| knowledge.active_skill_notes(s, 4500))
         .unwrap_or_default();
-    let house_rules = knowledge.block(&["Mission", "Originality"], &[], 1600);
+    let house_rules = knowledge.block(&["Mission", "Originality", "Perception rules"], &[], 4500);
 
     let system_prompt = format!(
         "You are CutCraft's editing planner driving a frame-accurate Rust Premiere Pro engine.\n\
          Available skills:\n{skill_catalog}\n{active_skill_notes}{house_rules}\n\
+         Never describe edits or references with vague generic summaries (such as 'fast-paced edit with zoom' or 'cool transitions').\n\
          Respond ONLY with valid JSON (no markdown fences):\n\
-         {{\"skill_id\":\"...\",\"sequence_name\":\"Short_Safe_Name\",\"assistant_intro\":\"1 concise sentence\",\"scenes\":[\"optional storyboard beats\"]}}"
+         {{\"skill_id\":\"...\",\"sequence_name\":\"Short_Safe_Name\",\"assistant_intro\":\"1 concise sentence\",\"scenes\":[\"optional storyboard beats with concrete camera/grade/FX/beat anchors\"]}}"
     );
 
     match call_llm_tracked(
@@ -1274,6 +1277,295 @@ pub async fn plan_request(
     }
 }
 
+/// Builds the strict VLM/LLM system and user prompts for Layer-by-Layer / Shot-by-Shot reference
+/// video deconstruction (`ReferenceBreakdown`).
+pub fn build_reference_breakdown_prompts(
+    dna: &crate::dna::EditDna,
+    knowledge: &PromptKnowledge,
+) -> (String, String) {
+    let house_rules = knowledge.block(
+        &["Perception rules", "Effects vocabulary", "Originality"],
+        &["deconstruct", "reference-edit"],
+        9000,
+    );
+    let fx_list = crate::dna::breakdown::ALL_FX_TYPES.join(", ");
+    let system_prompt = format!(
+        "You are CutCraft's Reference Deconstructor VLM.\n\
+         You MUST break down EVERY shot/beat of the reference video into a hyper-granular, numbered, layer-by-layer effect stack.\n\
+         NEVER output vague summaries like 'fast-paced edit with zoom', 'cool transitions', 'cinematic look', or 'dynamic cuts'. Any vague or empty summary will be REJECTED.\n\
+         \n\
+         MANDATORY 6-CATEGORY LAYER CONTRACT PER SHOT:\n\
+         Every shot MUST have an ordered `layers` array (`order: 1, 2, 3, ...`, strictly sequential from bottom/back to top/front) covering ALL 6 categories (each category must appear in `layers` OR be explicitly explained in `absent_categories`):\n\
+         1. `background_compositing`: rotoscope cut-out (`rotoscope_cutout`), luma matte (`luma_matte_flash`), depth/behind-subject layer order (`rotoscope_mask`, `luma_matte`, `depth_order`, `base_plate`).\n\
+         2. `color_grade`: duotone palette (`duotone_grade` with `shadow_color`, `highlight_color`), lift/crush, saturation, LUT (`grade`, `lut`).\n\
+         3. `camera_motion`: 3D camera fly-through (`camera_3d_flythrough`), zoom blur push (`zoom_blur_push`), directional blur whip (`directional_blur_whip`), shake (`shake`), zoom punch (`zoom_punch`), blur-in (`blur_in`), speed curve (`speed_curve`).\n\
+         4. `typography_strokes`: 3D extruded text (`text_3d_extruded`), 3D text plane light burst (`text_3d_plane_burst`), masked text glow stroke (`masked_text_glow_stroke`), neon write-on stroke (`neon_write_on_stroke`), subtitle captions (`subtitle_captions`), text behind subject (`text_behind_subject`).\n\
+         5. `overlays_bursts_tracking`: shape layer burst (`shape_layer_burst`), shatter particle burst (`shatter_particle_burst`), light streak flare (`light_streak_flare`), graffiti sticker overlay (`graffiti_sticker_overlay`), motion-tracked doodle/eye glow (`motion_tracked_doodle`), glow (`glow`), film burn (`film_burn`), flicker (`flicker`), impact frame (`impact_frame`).\n\
+         6. `transitions_beat_sfx`: REQUIRED on every shot (cannot be absent). Must specify exact `frame`, `timestamp_ms`, and `beat_sfx_anchor` (`{{\"frame\":N,\"timestamp_ms\":M,\"trigger_sound\":\"bass drop|snare hit|whoosh|riser|cut impact\",\"beat_role\":\"drop|downbeat|snare|riser|cut\"}}`).\n\
+         \n\
+         MAPPING RULE:\n\
+         - Every named visual technique MUST set `target` to one of: `\"fx\"`, `\"layers\"`, or `\"unmatched\"`.\n\
+         - If `target` is `\"fx\"`, `fx_type` MUST be one of: [{fx_list}].\n\
+         - If `target` is `\"layers\"`, `layer_kind` MUST be non-empty (e.g. `base_plate`, `rotoscope_mask`, `luma_matte`, `depth_order`, `grade`, `lut`, `speed_curve`, `text_layer`).\n\
+         - If `target` is `\"unmatched\"`, `unmatched_reason` MUST concretely describe what was observed; NEVER hide one of the 28 typed `fx_type` effects inside `unmatched`.\n\
+         \n\
+         Respond ONLY with valid JSON matching this exact shape:\n\
+         {{\n\
+           \"shots\": [\n\
+             {{\n\
+               \"shot_index\": 0,\n\
+               \"start_frame\": 0,\n\
+               \"end_frame\": 45,\n\
+               \"start_ms\": 0,\n\
+               \"end_ms\": 1500,\n\
+               \"layers\": [\n\
+                 {{\"order\":1,\"category\":\"background_compositing\",\"technique\":\"Rotoscope cut-out\",\"target\":\"fx\",\"fx_type\":\"rotoscope_cutout\",\"frame\":0,\"timestamp_ms\":0,\"params\":{{\"bg_color\":\"#1b0029\",\"outline_color\":\"#ff2a6d\",\"outline_px\":0.006}},\"notes\":\"Subject isolated over #1b0029 backdrop with #ff2a6d 0.006 rim\"}},\n\
+                 {{\"order\":2,\"category\":\"color_grade\",\"technique\":\"Duotone grade\",\"target\":\"fx\",\"fx_type\":\"duotone_grade\",\"frame\":0,\"timestamp_ms\":0,\"params\":{{\"shadow_color\":\"#09040a\",\"highlight_color\":\"#ff1e6e\",\"mix\":0.85}},\"notes\":\"High-contrast shadow #09040a to highlight #ff1e6e\"}},\n\
+                 {{\"order\":3,\"category\":\"camera_motion\",\"technique\":\"Zoom blur push\",\"target\":\"fx\",\"fx_type\":\"zoom_blur_push\",\"frame\":0,\"timestamp_ms\":0,\"params\":{{\"dur\":0.3,\"strength\":0.7,\"flash_alpha\":0.65}},\"notes\":\"Radial zoom push into beat impact\"}},\n\
+                 {{\"order\":4,\"category\":\"typography_strokes\",\"technique\":\"Text behind subject\",\"target\":\"fx\",\"fx_type\":\"text_behind_subject\",\"frame\":4,\"timestamp_ms\":133,\"params\":{{\"text\":\"DROP\",\"dur\":1.2,\"color\":\"#ffffff\",\"size_frac\":0.16,\"y_frac\":0.42}},\"notes\":\"White sans-bold DROP masked behind foreground torso\"}},\n\
+                 {{\"order\":5,\"category\":\"overlays_bursts_tracking\",\"technique\":\"Shape layer burst\",\"target\":\"fx\",\"fx_type\":\"shape_layer_burst\",\"frame\":0,\"timestamp_ms\":0,\"params\":{{\"dur\":0.4,\"count\":12,\"color\":\"#ff2a6d\",\"alpha\":0.85}},\"notes\":\"12-ray #ff2a6d radial burst behind subject\"}},\n\
+                 {{\"order\":6,\"category\":\"transitions_beat_sfx\",\"technique\":\"Directional blur whip\",\"target\":\"fx\",\"fx_type\":\"directional_blur_whip\",\"frame\":38,\"timestamp_ms\":1267,\"beat_sfx_anchor\":{{\"frame\":38,\"timestamp_ms\":1267,\"trigger_sound\":\"whoosh\",\"beat_role\":\"cut\"}},\"params\":{{\"dur\":0.23,\"angle_deg\":0.0,\"strength\":0.06}},\"notes\":\"Horizontal whip blur out on whoosh peak\"}}\n\
+               ],\n\
+               \"absent_categories\": {{}}\n\
+             }}\n\
+           ]\n\
+         }}{house_rules}"
+    );
+
+    let fps = dna.source.fps.max(1.0);
+    let shot_rows: Vec<Value> = dna
+        .shots
+        .iter()
+        .map(|s| {
+            let start_ms = ((s.start_frame as f64 / fps) * 1000.0).round() as u64;
+            let end_ms = ((s.end_frame as f64 / fps) * 1000.0).round() as u64;
+            let measured_fx: Vec<Value> = dna
+                .events
+                .iter()
+                .filter(|e| e.shot == Some(s.index) || (e.frame >= s.start_frame && e.frame < s.end_frame))
+                .map(|e| {
+                    json!({
+                        "type": e.effect.kind(),
+                        "frame": e.frame,
+                        "timestamp_ms": ((e.frame as f64 / fps) * 1000.0).round() as u64
+                    })
+                })
+                .collect();
+            json!({
+                "shot_index": s.index,
+                "start_frame": s.start_frame,
+                "end_frame": s.end_frame,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "transition_in": s.transition_in,
+                "motion": s.motion,
+                "measured_events": measured_fx
+            })
+        })
+        .collect();
+    let user_prompt = format!(
+        "Break down EVERY shot below at {:.3} fps ({}x{}, {} frames). Return one ordered, numbered layer-by-layer stack for EVERY shot_index 0..{}:\n{}",
+        fps,
+        dna.source.width,
+        dna.source.height,
+        dna.source.frame_count,
+        dna.shots.len().saturating_sub(1),
+        serde_json::to_string(&shot_rows).unwrap_or_default()
+    );
+    (system_prompt, user_prompt)
+}
+
+/// Calls the configured VLM/LLM to produce a validated `ReferenceBreakdown` for a reference Edit DNA.
+/// Retries once with exact validation diagnostics if a small model outputs a vague summary or skips a category.
+pub async fn analyze_reference_breakdown(
+    preset: &ModelPreset,
+    api_key: &str,
+    dna: &crate::dna::EditDna,
+    media: &[String],
+    knowledge: &PromptKnowledge,
+    job_id: Option<String>,
+    usage_tracker: Option<&UsageTracker>,
+) -> anyhow::Result<crate::dna::breakdown::ReferenceBreakdown> {
+    if preset.provider_kind == ProviderKind::Deterministic
+        || preset.intelligence_mode == IntelligenceMode::Off
+    {
+        anyhow::bail!("Deterministic preset makes no VLM breakdown calls");
+    }
+    let (system_prompt, user_prompt) = build_reference_breakdown_prompts(dna, knowledge);
+    let first = call_llm_tracked(
+        preset,
+        api_key,
+        &system_prompt,
+        &user_prompt,
+        media,
+        4096,
+        120,
+        "deconstruct_breakdown",
+        job_id.clone(),
+        usage_tracker,
+    )
+    .await?;
+
+    match crate::dna::breakdown::parse_and_validate_breakdown(
+        &first.text,
+        Some(&dna.shots),
+        Some(dna.source.fps),
+    ) {
+        Ok(rb) => Ok(rb),
+        Err(errs) => {
+            let retry_prompt = format!(
+                "{user_prompt}\n\nPREVIOUS OUTPUT REJECTED FOR SCHEMA/GRANULARITY VIOLATIONS:\n- {}\n\nFix EVERY violation above. Provide numbered layers 1..N per shot, cover all 6 categories, include beat_sfx_anchor (frame, timestamp_ms, trigger_sound), and remove all vague generic summaries.",
+                errs.join("\n- ")
+            );
+            let second = call_llm_tracked(
+                preset,
+                api_key,
+                &system_prompt,
+                &retry_prompt,
+                media,
+                4096,
+                120,
+                "deconstruct_breakdown_retry",
+                job_id,
+                usage_tracker,
+            )
+            .await?;
+            crate::dna::breakdown::parse_and_validate_breakdown(
+                &second.text,
+                Some(&dna.shots),
+                Some(dna.source.fps),
+            )
+            .map_err(|e2| anyhow::anyhow!("Reference breakdown rejected: {}", e2.join("; ")))
+        }
+    }
+}
+
+/// Builds the system and user prompts for `direct_timeline`, enforcing the Layer-by-Layer /
+/// Shot-by-Shot breakdown contract alongside `shot_overrides`.
+pub fn build_director_timeline_prompts(
+    req: &ChatRunRequest,
+    analysis: &ReferenceAnalysis,
+    knowledge: &PromptKnowledge,
+) -> (String, String) {
+    let fps = if analysis.probe.fps > 0.0 { analysis.probe.fps } else { 30.0 };
+    let shots_summary: Vec<Value> = analysis
+        .shots
+        .iter()
+        .take(36)
+        .map(|s| {
+            let sf = (s.start_sec * fps).round() as u32;
+            let ef = ((s.end_sec * fps).round() as u32).max(sf + 1);
+            json!({
+                "shot_index": s.index,
+                "start_frame": sf,
+                "end_frame": ef,
+                "start_ms": (s.start_sec * 1000.0).round() as u64,
+                "end_ms": (s.end_sec * 1000.0).round() as u64,
+                "start_sec": s.start_sec,
+                "end_sec": s.end_sec,
+                "duration_sec": s.duration_sec,
+                "detected_motion": s.motion_type,
+                "framing": s.framing
+            })
+        })
+        .collect();
+
+    let house_rules = knowledge.block(
+        &["Taste", "Pacing and cuts", "Effects vocabulary", "Perception rules", "Text and captions", "Originality"],
+        &["cast-compile", "deconstruct"],
+        8500,
+    );
+    let fx_list = crate::dna::breakdown::ALL_FX_TYPES.join(", ");
+    let system_prompt = format!(
+        "You are a senior Premiere Pro / After Effects short-form film editor and creative director.\n\
+         You are given frame-accurate Rust telemetry (shots with start_frame/end_frame/start_ms/end_ms, BPM, beats, captions), sample shot keyframes, and when present a 4x4 multi-frame motion filmstrip (`motion_sheet.jpg`, showing 4 consecutive frames spaced 100ms apart per cut so you can see animations and camera motion).\n\
+         MANDATORY LAYER-BY-LAYER BREAKDOWN CONTRACT:\n\
+         - NEVER output vague summaries such as 'fast-paced edit with zoom', 'cool transitions', 'cinematic look', or 'dynamic cuts' in `director_notes`, `comment`, or `shot_breakdowns`.\n\
+         - Every shot MUST have BOTH a `shot_overrides` entry AND a `shot_breakdowns` entry with an ordered, numbered `layers` stack (`order: 1..N`) covering all 6 categories (`background_compositing`, `color_grade`, `camera_motion`, `typography_strokes`, `overlays_bursts_tracking`, `transitions_beat_sfx`, with absent categories explicitly noted in `absent_categories`).\n\
+         - Every `transitions_beat_sfx` layer MUST include `beat_sfx_anchor` (`frame`, `timestamp_ms`, `trigger_sound`).\n\
+         - Every named technique MUST map `target` to `fx` (`fx_type` in [{fx_list}]), `layers` (`layer_kind`), or `unmatched` (`unmatched_reason`).\n\
+         Return ONLY valid JSON matching:\n\
+         {{\n\
+           \"sequence_name\": \"Descriptive_Sequence_Name\",\n\
+           \"director_notes\": \"Specific grade palette, beat drop timestamp_ms, camera moves, and typed FX stack\",\n\
+           \"shot_overrides\": [\n\
+             {{\n\
+               \"shot_index\": 0,\n\
+               \"keep\": true,\n\
+               \"clip_label\": \"Hook_Opener\",\n\
+               \"motion_preset\": \"zoom_in | zoom_out | punch_in | pan_left | pan_right | static\",\n\
+               \"start_scale\": 100.0,\n\
+               \"end_scale\": 110.0,\n\
+               \"transition\": \"none | cross_dissolve | dip_to_black\",\n\
+               \"add_v2_accent\": false,\n\
+               \"comment\": \"concrete technique + beat motivation\"\n\
+             }}\n\
+           ],\n\
+           \"shot_breakdowns\": [\n\
+             {{\n\
+               \"shot_index\": 0,\n\
+               \"start_frame\": 0,\n\
+               \"end_frame\": 45,\n\
+               \"start_ms\": 0,\n\
+               \"end_ms\": 1500,\n\
+               \"layers\": [\n\
+                 {{\"order\":1,\"category\":\"background_compositing\",\"technique\":\"Base full-bleed plate\",\"target\":\"layers\",\"layer_kind\":\"base_plate\",\"frame\":0,\"timestamp_ms\":0,\"notes\":\"9:16 subject-centered fill\"}},\n\
+                 {{\"order\":2,\"category\":\"color_grade\",\"technique\":\"Duotone grade\",\"target\":\"fx\",\"fx_type\":\"duotone_grade\",\"frame\":0,\"timestamp_ms\":0,\"params\":{{\"shadow_color\":\"#09040a\",\"highlight_color\":\"#ff1e6e\",\"mix\":0.85}},\"notes\":\"Shadow #09040a highlight #ff1e6e\"}},\n\
+                 {{\"order\":3,\"category\":\"camera_motion\",\"technique\":\"Zoom blur push\",\"target\":\"fx\",\"fx_type\":\"zoom_blur_push\",\"frame\":0,\"timestamp_ms\":0,\"params\":{{\"dur\":0.3,\"strength\":0.7,\"flash_alpha\":0.65}},\"notes\":\"Radial zoom push on beat 1\"}},\n\
+                 {{\"order\":4,\"category\":\"transitions_beat_sfx\",\"technique\":\"Directional blur whip\",\"target\":\"fx\",\"fx_type\":\"directional_blur_whip\",\"frame\":38,\"timestamp_ms\":1267,\"beat_sfx_anchor\":{{\"frame\":38,\"timestamp_ms\":1267,\"trigger_sound\":\"whoosh\",\"beat_role\":\"cut\"}},\"params\":{{\"dur\":0.23,\"angle_deg\":0.0,\"strength\":0.06}},\"notes\":\"Whip out on whoosh\"}}\n\
+               ],\n\
+               \"absent_categories\": {{\"typography_strokes\":\"none\",\"overlays_bursts_tracking\":\"none\"}}\n\
+             }}\n\
+           ]\n\
+         }}{house_rules}"
+    );
+
+    let user_prompt = format!(
+        "User direction: {}\n\nVideo: {}x{} @ {:.2}fps, duration {:.2}s, BPM {:.1}, {} beats, {} captions.\nDetected shots (return shot_overrides and shot_breakdowns for EVERY shot):\n{}",
+        req.message,
+        analysis.probe.width,
+        analysis.probe.height,
+        analysis.probe.fps,
+        analysis.probe.duration_sec,
+        analysis.audio.bpm,
+        analysis.audio.beats_sec.len(),
+        analysis.captions.len(),
+        serde_json::to_string(&shots_summary).unwrap_or_default()
+    );
+    (system_prompt, user_prompt)
+}
+
+/// Validates a `DirectorEditPlan`, rejecting vague generic notes and invalid/missing shot breakdowns.
+pub fn validate_director_plan(plan: &DirectorEditPlan, analysis: &ReferenceAnalysis) -> Result<(), Vec<String>> {
+    let mut errs = Vec::new();
+    if let Some(notes) = plan.director_notes.as_deref() {
+        if let Some(v) = crate::dna::breakdown::detect_vague_summary(notes) {
+            errs.push(format!("director_notes rejected ({v})"));
+        }
+    } else {
+        errs.push("director_notes is required and must describe concrete layers/FX".to_string());
+    }
+    if plan.shot_breakdowns.is_empty() {
+        errs.push("shot_breakdowns cannot be empty; every shot must have a numbered layer stack".to_string());
+        return Err(errs);
+    }
+    let fps = if analysis.probe.fps > 0.0 { Some(analysis.probe.fps) } else { None };
+    let expected_indices: Vec<usize> = analysis.shots.iter().take(36).map(|s| s.index).collect();
+    let mut seen = std::collections::HashSet::new();
+    for sb in &plan.shot_breakdowns {
+        if !seen.insert(sb.shot_index) {
+            errs.push(format!("duplicate shot_breakdowns entry for shot {}", sb.shot_index));
+        }
+        errs.extend(crate::dna::breakdown::validate_shot_breakdown(sb, fps));
+    }
+    for idx in expected_indices {
+        if !seen.contains(&idx) {
+            errs.push(format!("missing shot_breakdowns entry for shot {idx}"));
+        }
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs) }
+}
+
 /// Phase 2 Smart Director pass (for frontier models & high-reasoning CLI providers).
 pub async fn direct_timeline(
     req: &ChatRunRequest,
@@ -1291,22 +1583,6 @@ pub async fn direct_timeline(
     }
 
     let api_key = config.resolve_api_key(&preset);
-    let shots_summary: Vec<Value> = analysis
-        .shots
-        .iter()
-        .take(36)
-        .map(|s| {
-            json!({
-                "shot_index": s.index,
-                "start_sec": s.start_sec,
-                "end_sec": s.end_sec,
-                "duration_sec": s.duration_sec,
-                "detected_motion": s.motion_type,
-                "framing": s.framing
-            })
-        })
-        .collect();
-
     let mut keyframes: Vec<String> = Vec::new();
     if let Some(first_kf) = analysis.shots.iter().find_map(|s| s.keyframe_path.as_deref()) {
         if let Some(parent) = Path::new(first_kf).parent() {
@@ -1320,44 +1596,7 @@ pub async fn direct_timeline(
         keyframes.push(kf);
     }
 
-    let house_rules = knowledge.block(
-        &["Taste", "Pacing and cuts", "Text and captions", "Originality"],
-        &["cast-compile"],
-        2400,
-    );
-    let system_prompt = format!("You are a senior Premiere Pro short-form film editor and creative director.\n\
-        You are given frame-accurate Rust telemetry (shots, BPM, beats, captions), sample shot keyframes, and when present a 4x4 multi-frame motion filmstrip (`motion_sheet.jpg`, showing 4 consecutive frames spaced 100ms apart per cut so you can see animations and camera motion).\n\
-        Design an intentional, fast-changing animated edit by returning ONLY valid JSON matching:\n\
-        {{\n\
-          \"sequence_name\": \"Descriptive_Sequence_Name\",\n\
-          \"director_notes\": \"1-2 sentences describing pacing and visual direction\",\n\
-          \"shot_overrides\": [\n\
-            {{\n\
-              \"shot_index\": 0,\n\
-              \"keep\": true,\n\
-              \"clip_label\": \"Hook_Opener\",\n\
-              \"motion_preset\": \"zoom_in | zoom_out | punch_in | pan_left | pan_right | static\",\n\
-              \"start_scale\": 100.0,\n\
-              \"end_scale\": 110.0,\n\
-              \"transition\": \"none | cross_dissolve | dip_to_black\",\n\
-              \"add_v2_accent\": false,\n\
-              \"comment\": \"why this cut works\"\n\
-            }}\n\
-          ]\n\
-        }}{house_rules}");
-
-    let user_prompt = format!(
-        "User direction: {}\n\nVideo: {}x{} @ {:.2}fps, duration {:.2}s, BPM {:.1}, {} beats, {} captions.\nDetected shots:\n{}",
-        req.message,
-        analysis.probe.width,
-        analysis.probe.height,
-        analysis.probe.fps,
-        analysis.probe.duration_sec,
-        analysis.audio.bpm,
-        analysis.audio.beats_sec.len(),
-        analysis.captions.len(),
-        serde_json::to_string(&shots_summary).unwrap_or_default()
-    );
+    let (system_prompt, user_prompt) = build_director_timeline_prompts(req, analysis, knowledge);
 
     match call_llm_tracked(
         &preset,
@@ -1365,8 +1604,8 @@ pub async fn direct_timeline(
         &system_prompt,
         &user_prompt,
         &keyframes,
-        1800,
-        60,
+        3200,
+        90,
         "director",
         Some(job_id.to_string()),
         usage_tracker,
@@ -1374,7 +1613,19 @@ pub async fn direct_timeline(
     .await
     {
         Ok(out) => match extract_json_object(&out.text) {
-            Ok(val) => serde_json::from_value::<DirectorEditPlan>(val).ok(),
+            Ok(val) => match serde_json::from_value::<DirectorEditPlan>(val) {
+                Ok(plan) => match validate_director_plan(&plan, analysis) {
+                    Ok(()) => Some(plan),
+                    Err(errs) => {
+                        tracing::warn!("DirectorEditPlan failed layer breakdown validation: {}", errs.join("; "));
+                        None
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!("DirectorEditPlan schema parse error: {}", e);
+                    None
+                }
+            },
             Err(e) => {
                 tracing::warn!("Director LLM returned non-JSON ({})", e);
                 None
@@ -1422,9 +1673,9 @@ pub async fn curate_clip_sheet(
         ""
     };
     let house_rules = knowledge.block(
-        &["Taste", "Pacing and cuts", "Originality"],
+        &["Taste", "Pacing and cuts", "Effects vocabulary", "Originality"],
         &["source-clips", "cast-compile"],
-        2400,
+        6500,
     );
     let system_prompt = format!(
         "You are an elite viral film/TV After Effects editor architecting a high-retention `{style_preset}` Scene-to-Drop Short/Reel.{vision_note}\n\
@@ -1438,8 +1689,9 @@ pub async fn curate_clip_sheet(
          - For `selected_indices`: pick 16 to 26 intense CHARACTER CLOSE-UP / HERO ACTION shots for the post-drop beat montage. STRICTLY REJECT any studio logos (HBO/Max/Netflix), opening credit title cards, empty hallways, or tabletop/food B-roll.\n\
          - Set `target_duration_sec` to roughly `scene_duration + 18.0` (42.0 to 58.0s).\n\
          - Leave `top_title`, `bottom_tag`, and `hook_captions` empty (center-chest glowing neon captions auto-sync verbatim to the actor's speech).\n\
+         - In `director_notes`, name concrete grade palette, drop timestamp, camera motion, and typed FX stack (never vague phrases like 'fast-paced edit with zoom').\n\
          Respond ONLY with valid JSON:\n\
-         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence scene-to-drop arc\",\"story_beats\":[{{\"start_sec\":122.5,\"end_sec\":146.1,\"role\":\"scene_to_drop\"}}],\"selected_indices\":[0,2,5,8,11,14,17,19,22],\"target_duration_sec\":46.0,\"director_notes\":\"1-2 crisp sentences on drop alignment, pacing and grade\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}{house_rules}"
+         {{\"sequence_name\":\"Safe_Name\",\"story_logline\":\"1 sentence scene-to-drop arc\",\"story_beats\":[{{\"start_sec\":122.5,\"end_sec\":146.1,\"role\":\"scene_to_drop\"}}],\"selected_indices\":[0,2,5,8,11,14,17,19,22],\"target_duration_sec\":46.0,\"director_notes\":\"Concrete layer stack: grade palette, drop ms anchor, camera motion, and typed FX\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[]}}{house_rules}"
     );
 
     let user_prompt = format!(
@@ -1498,7 +1750,7 @@ pub async fn perceive_for_edit(
     }
     let api_key = config.resolve_api_key(&preset);
     let kinds = crate::pipeline::edit_grammar::MOMENT_KINDS.join("|");
-    let house_rules = knowledge.block(&["Perception rules", "Originality"], &[], 1800);
+    let house_rules = knowledge.block(&["Perception rules", "Effects vocabulary", "Originality"], &["deconstruct"], 6500);
     let system_prompt = format!(
         "You are the PERCEPTION stage of a professional fan-edit pipeline (anime / film / TV character edits like the big edit channels).\n\
          You do NOT edit. Deterministic code owns cuts, beat sync, speed ramps and effects. Your only job is to understand the story and report facts precisely.\n\
@@ -1507,11 +1759,11 @@ pub async fn perceive_for_edit(
          Requested edit archetype: {archetype_label}.\n\
          RULES:\n\
          - focus_character: one name from the cast (the protagonist of this footage unless the user brief names someone).\n\
-         - edit_thesis: ONE sentence - the emotional beat the edit must land (e.g. who they are -> what they become). No generic hype words.\n\
+         - edit_thesis: ONE concrete sentence stating the exact character turn (who they are -> what happens -> what they become). NEVER use vague generic summaries or hype words.\n\
          - hook: start/end seconds (source time) of ONE complete line spoken by or about the focus character that defines them; must start at a sentence start and end on . ! or ?; 1-7 s. Prefer the brief's candidate lines.\n\
          - shot_tags: for EVERY shot index you can see in the reel, give kind ({kinds}), intensity 0..1 (1 = fight peak / transformation / breakdown), focus=true only if the focus character is clearly on screen; reject=true for opening/closing credits, ANY burned-in on-screen text or names, logos, title cards, screens, black/near-black frames and shots with no person.\n\
          - climax_index: the single most intense / iconic shot of the focus character (the drop). outro_index: a quiet close-up of their face that lands the thesis.\n\
-         - moments: up to 12 additional source-time spans (not necessarily in the sheet) that matter to the character, with kind, intensity, character, face_visible and a 6-12 word why.\n\
+         - moments: up to 12 additional source-time spans (not necessarily in the sheet) that matter to the character, with kind, intensity, character, face_visible and a specific 6-12 word concrete visual/dialogue why.\n\
          - Never invent timestamps outside the media; never quote lines that are not in SCENE_SCRIPT.\n\
          Respond ONLY with JSON:\n\
          {{\"focus_character\":\"Name\",\"edit_thesis\":\"...\",\"hook\":{{\"start_sec\":0.0,\"end_sec\":0.0}},\"shot_tags\":[{{\"index\":0,\"kind\":\"fight\",\"intensity\":0.8,\"focus\":true,\"reject\":false}}],\"climax_index\":0,\"outro_index\":0,\"moments\":[{{\"start_sec\":0.0,\"end_sec\":0.0,\"kind\":\"fight\",\"intensity\":0.9,\"character\":\"Name\",\"face_visible\":true,\"why\":\"...\"}}]}}{house_rules}"
@@ -1855,9 +2107,9 @@ pub async fn run_director_turn(
         .collect();
 
     let house_rules = knowledge.block(
-        &["Mission", "Taste", "Interview rules", "Originality"],
+        &["Mission", "Taste", "Effects vocabulary", "Interview rules", "Originality"],
         &["brief"],
-        2600,
+        6500,
     );
     let reference_note = if thread.reference_id.is_some() {
         "Reference video attached: yes. The reference sets aspect ratio, length and cut rhythm, so do not ask about them."
@@ -1876,10 +2128,10 @@ pub async fn run_director_turn(
          Should ask clarifying questions if creative direction is open? {}\n\
          RULES:\n\
          - If creative direction is open (and should_ask=true), return ONLY JSON with action='ask' and 1-3 crisp multiple-choice questions tailored to the actual clips/quotes (e.g. style, audio/dialogue vs beat, kinetic captions). Put the best option first with recommended=true.\n\
-         - Otherwise (user answered questions, gave clear style+direction, or asked for a revision), return ONLY JSON with action='build' and the exact resolved blueprint.\n\
+         - Otherwise (user answered questions, gave clear style+direction, or asked for a revision), return ONLY JSON with action='build' and the exact resolved blueprint. Never put vague generic filler like 'fast-paced edit with zoom' in `director_notes`; name specific grade, transitions, beat anchors, and typed effects.\n\
          JSON schemas:\n\
          ASK: {{\"action\":\"ask\",\"reply\":\"1-2 crisp sentences\",\"questions\":[{{\"id\":\"style\",\"header\":\"Edit Style\",\"question\":\"...\",\"multi_select\":false,\"options\":[{{\"label\":\"...\",\"value\":\"velocity\",\"description\":\"...\",\"recommended\":true}}]}}]}}\n\
-         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"1-2 sentences on story dialogue flow, cut rhythm and grade\",\"sequence_name\":\"Short_Safe_Name\"}}{house_rules}",
+         BUILD: {{\"action\":\"build\",\"reply\":\"1-2 crisp sentences\",\"style_id\":\"velocity\",\"music_mode\":\"dialogue_drop|beat|original\",\"dialogue_hook\":true,\"captions_mode\":\"kinetic|hook_only|none\",\"animation_level\":\"hyper|dynamic|classic\",\"top_title\":\"\",\"bottom_tag\":\"\",\"hook_captions\":[],\"duration_sec\":18.0,\"bw_post_drop\":false,\"director_notes\":\"Concrete layer notes: grade palette, beat drop timing, camera moves, and typed FX\",\"sequence_name\":\"Short_Safe_Name\"}}{house_rules}",
         clips_summary.join("; "),
         quotes_summary,
         if has_music_input { "yes" } else { "no" },
@@ -2303,5 +2555,82 @@ mod opencode_tests {
     fn model_ids_are_read_from_the_models_listing() {
         let out = "agentrouter/deepseek-v4-flash\nollama/gpt-oss:20b\nsome warning text\n\nagentrouter/deepseek-v4-flash\n";
         assert_eq!(parse_opencode_models(out), vec!["agentrouter/deepseek-v4-flash", "ollama/gpt-oss:20b"]);
+    }
+
+    #[test]
+    fn reference_breakdown_prompt_and_director_validator_enforce_layer_contract() {
+        use crate::dna::{Grade, GradeFit, GradeParams, Letterbox, Shot, ShotLabels, ShotMotion, Source, Transition};
+        use crate::models::{AudioAnalysis, ShotSegment, VideoProbe};
+
+        let root = crate::resolve_project_root();
+        let skills = crate::skills::loader::discover_skills(&root, &[]);
+        let k = PromptKnowledge::from_skills(&skills);
+
+        let dna = crate::dna::EditDna {
+            dna_version: "1".into(),
+            generator: None,
+            source: Source {
+                fps: 30.0, width: 1080, height: 1920, analysis_width: Some(360),
+                aspect: "9:16".into(), duration_sec: 2.0, frame_count: 60, vfr: false, has_audio: true,
+            },
+            cut_stats: None,
+            shots: vec![Shot {
+                index: 0, start_frame: 0, end_frame: 60, start_sec: 0.0, end_sec: 2.0, duration_sec: 2.0,
+                transition_in: Transition::Start, dissolve_frames: None, motion: ShotMotion::default(),
+                speed: json!({"mean": 1.0}), labels: ShotLabels::default(), layer_breakdown: None, reject: false,
+            }],
+            events: vec![], text_layers: vec![], overlays: vec![], branding: vec![],
+            grade: Grade {
+                graded: false, params: GradeParams::default(), fit: GradeFit::default(), stats: json!({}), lut: None,
+            },
+            letterbox: Letterbox::default(), audio: json!({}), unmatched: vec![], analysis: json!({}),
+        };
+
+        let (sys, usr) = build_reference_breakdown_prompts(&dna, &k);
+        for token in [
+            "background_compositing", "color_grade", "camera_motion",
+            "typography_strokes", "overlays_bursts_tracking", "transitions_beat_sfx",
+            "shape_layer_burst", "text_3d_plane_burst", "beat_sfx_anchor",
+        ] {
+            assert!(sys.contains(token), "system prompt missing {token}");
+        }
+        assert!(usr.contains("\"shot_index\":0") && usr.contains("\"end_ms\":2000"));
+
+        let req = ChatRunRequest {
+            message: "match edit".into(),
+            skill_id: None,
+            model: None,
+            media_urls: vec![],
+            local_files: vec![],
+            options: Default::default(),
+        };
+        let analysis = ReferenceAnalysis {
+            probe: VideoProbe {
+                path: "/tmp/a.mp4".into(), filename: "a.mp4".into(), width: 1080, height: 1920,
+                fps: 30.0, duration_sec: 2.0, has_audio: true, sample_rate: 48000, audio_channels: 2, codec: "h264".into(),
+            },
+            shots: vec![ShotSegment {
+                index: 0, start_sec: 0.0, end_sec: 2.0, duration_sec: 2.0,
+                motion_type: "static".into(), avg_motion: 0.1, framing: "full_9x16".into(), keyframe_path: None, description: None,
+            }],
+            audio: AudioAnalysis {
+                bpm: 120.0, beats_sec: vec![0.0, 0.5], strong_onsets_sec: vec![],
+                speech_segments: vec![], silence_segments: vec![], duration_sec: 2.0,
+            },
+            captions: vec![],
+        };
+        let (dir_sys, _) = build_director_timeline_prompts(&req, &analysis, &k);
+        assert!(dir_sys.contains("shot_breakdowns") && dir_sys.contains("transitions_beat_sfx"));
+
+        let vague_plan = DirectorEditPlan {
+            sequence_name: Some("Edit".into()),
+            director_notes: Some("fast-paced edit with zoom".into()),
+            shot_overrides: vec![],
+            refined_captions: vec![],
+            shot_breakdowns: vec![],
+        };
+        let errs = validate_director_plan(&vague_plan, &analysis).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("director_notes rejected")), "{errs:?}");
+        assert!(errs.iter().any(|e| e.contains("shot_breakdowns cannot be empty")), "{errs:?}");
     }
 }

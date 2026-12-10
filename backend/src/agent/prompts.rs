@@ -206,4 +206,26 @@ mod tests {
             assert!(rules.starts_with("## Agent rules"), "{id} needs an Agent rules section");
         }
     }
+
+    #[test]
+    fn layer_breakdown_rules_and_18_fx_are_not_clipped_by_prompt_budget() {
+        let root = crate::resolve_project_root();
+        let skills = crate::skills::loader::discover_skills(&root, &[]);
+        let k = PromptKnowledge::from_skills(&skills);
+        let block = k.block(&["Perception rules", "Effects vocabulary", "Originality"], &["deconstruct", "reference-edit"], 9000);
+        for required in [
+            "background_compositing",
+            "color_grade",
+            "camera_motion",
+            "typography_strokes",
+            "overlays_bursts_tracking",
+            "transitions_beat_sfx",
+            "beat_sfx_anchor",
+            "shape_layer_burst",
+            "text_3d_plane_burst",
+            "fast-paced edit with zoom",
+        ] {
+            assert!(block.contains(required), "prompt block clipped or missing '{required}'");
+        }
+    }
 }

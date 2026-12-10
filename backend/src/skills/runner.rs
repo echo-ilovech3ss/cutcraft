@@ -1149,7 +1149,56 @@ async fn run_dna_edit(
     tokio::fs::create_dir_all(job_dir).await?;
     let reference = ctx.reference.as_ref().context("Reference Edit needs a reference video.")?;
     let dna_path = reference.dna_path.as_ref().context("The reference has no Edit DNA yet.")?;
-    let dna = crate::dna::EditDna::load(Path::new(dna_path)).map_err(anyhow::Error::msg)?;
+    let mut dna = crate::dna::EditDna::load(Path::new(dna_path)).map_err(anyhow::Error::msg)?;
+    let mut reference_owned = reference.clone();
+    if dna.shots.iter().all(|s| s.layer_breakdown.is_none()) {
+        let preset = ctx.config.active_preset(req.model.as_deref());
+        let mut ref_media: Vec<String> = Vec::new();
+        if let Some(strip) = &reference.strip_path {
+            if Path::new(strip).is_file() {
+                ref_media.push(strip.clone());
+            }
+        }
+        if let Some(vp) = &reference.path {
+            if Path::new(vp).is_file() {
+                ref_media.push(vp.clone());
+            }
+        }
+        if !ref_media.is_empty()
+            && preset.provider_kind != crate::config::ProviderKind::Deterministic
+            && preset.intelligence_mode == crate::config::IntelligenceMode::Director
+        {
+            let api_key = ctx.config.resolve_api_key(&preset);
+            match crate::agent::runtime::analyze_reference_breakdown(
+                &preset,
+                api_key,
+                &dna,
+                &ref_media,
+                &ctx.knowledge,
+                Some(ctx.job_id.clone()),
+                Some(&ctx.usage),
+            )
+            .await
+            {
+                Ok(rb) => {
+                    if let Err(e) = crate::dna::breakdown::apply_breakdown_to_dna(&mut dna, &rb) {
+                        tracing::warn!("Reference breakdown apply failed: {}", e);
+                    } else {
+                        let enriched_path = job_dir.join("dna_enriched.json");
+                        if let Ok(json_str) = serde_json::to_string_pretty(&dna) {
+                            if tokio::fs::write(&enriched_path, json_str).await.is_ok() {
+                                reference_owned.dna_path = Some(enriched_path.to_string_lossy().to_string());
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::info!("Reference VLM breakdown skipped ({}) - using deterministic DNA", e);
+                }
+            }
+        }
+    }
+    let reference = &reference_owned;
     let guard = ctx.originality_guard(req);
     for key in ["captions", "top_title", "bottom_tag"] {
         if let Some(text) = opt_str(req, key) {

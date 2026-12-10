@@ -9,6 +9,7 @@
 //! and branding are kept so the compiler can tell content from branding.
 
 pub mod brand;
+pub mod breakdown;
 pub mod compile;
 #[cfg(test)]
 mod e2e;
@@ -146,6 +147,8 @@ pub struct Shot {
     pub speed: Value,
     #[serde(default)]
     pub labels: ShotLabels,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_breakdown: Option<breakdown::ShotLayerBreakdown>,
     #[serde(default)]
     pub reject: bool,
 }
@@ -600,6 +603,12 @@ impl EditDna {
             }
             if i > 0 && s.transition_in == Transition::Start {
                 bad.push(format!("shot {i} claims to be the start of the reel"));
+            }
+            if let Some(lb) = &s.layer_breakdown {
+                if lb.shot_index != s.index {
+                    bad.push(format!("shot {i} layer_breakdown shot_index {} disagrees", lb.shot_index));
+                }
+                bad.extend(breakdown::validate_shot_breakdown(lb, Some(fps)));
             }
             expect = s.end_frame;
         }

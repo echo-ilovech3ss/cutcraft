@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from . import camera, cuts, effects, features, grade, overlay, video_io
+from . import breakdown, camera, cuts, effects, features, grade, overlay, video_io
 
 DNA_VERSION = "1"
 GENERATOR = {"name": "cutcraft-deconstruct", "version": "1.0.0"}
@@ -324,4 +324,9 @@ def validate(doc: Dict[str, Any]) -> List[str]:
     with open(schema_path()) as fh:
         schema = json.load(fh)
     v = jsonschema.Draft202012Validator(schema)
-    return [f"{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in sorted(v.iter_errors(doc), key=lambda e: list(e.absolute_path))]
+    errs = [f"{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in sorted(v.iter_errors(doc), key=lambda e: list(e.absolute_path))]
+    fps = (doc.get("source") or {}).get("fps")
+    for s in doc.get("shots") or []:
+        if isinstance(s, dict) and s.get("layer_breakdown") is not None:
+            errs.extend(breakdown.validate_shot_breakdown(s["layer_breakdown"], fps=fps))
+    return errs

@@ -13,14 +13,15 @@ Turns Edit DNA plus a clip pool into a timeline.
 
 ## Contract
 
-- Input: Edit DNA, the brief, the clip pool, the music choice.
-- Output: a timeline with fx events, speed curves, text layers, the look and parameterized transitions, then the render and the exports.
+- Input: Edit DNA (with measured `events`, `text_layers`, `grade`, and `shots[].layer_breakdown`), the brief, the clip pool, the music choice.
+- Output: a timeline with typed `fx` events (all 10 classic + 18 viral motion-tracked FX), speed curves, text layers, the look and parameterized transitions, then the render and the exports.
 - Casting rule: each slot gets the clip that best fits its size, subject, motion direction and duration. A clip is used once.
 
 ## Agent rules
 
 - Do not choose clips by feel when the scores disagree. Report the score and the slot.
 - If no clip fits a slot, say so and name the slot. Do not stretch a poor match.
+- Preserve every mapped effect from the shot-by-shot layer breakdown (`events`) and surface any `unmatched` layers in the report without dropping them silently.
 - Remove tagged branding from the DNA. Add the user's brand layer last, after all effects.
 - Never write timing or effect numbers. The compiler derives them from the DNA.
 

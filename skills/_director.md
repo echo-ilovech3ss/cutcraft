@@ -89,8 +89,17 @@ These rules have no exceptions. The compiler and the renderer both enforce them.
 
 ## Perception rules
 
-You label. You do not edit.
+You label and break down every shot layer by layer. You do not invent edits.
 
+- Never output vague summaries such as "fast-paced edit with zoom", "cool transitions", "cinematic look", or "dynamic cuts". Empty or generic descriptions are rejected.
+- Break EVERY shot/beat into an ordered, numbered `layers` stack (`1, 2, 3, ...` in compositing order) covering all 6 mandatory categories (present in `layers` or explicitly explained in `absent_categories`):
+  1. `background_compositing`: rotoscope cut-out, luma matte, depth and behind-subject layer order.
+  2. `color_grade`: duotone palette (`shadow_color`, `highlight_color`), lift/crush, saturation, LUT.
+  3. `camera_motion`: 3D camera fly-through, zoom blur push, directional blur whip, shake, zoom punch, speed curve.
+  4. `typography_strokes`: 3D extruded text, 3D text plane light burst, masked text glow stroke, neon write-on stroke, subtitle captions, text behind subject.
+  5. `overlays_bursts_tracking`: shape layer burst, shatter particle burst, light streak flare, graffiti sticker overlay, motion-tracked doodle/eye glow.
+  6. `transitions_beat_sfx`: required on every shot with exact `frame`, `timestamp_ms`, and `beat_sfx_anchor` (`trigger_sound`, `beat_role`).
+- Map every named visual technique into typed `fx` (using the exact 28 `fx_type` enum names above), `layers` (`layer_kind`), or `unmatched` (with a concrete `unmatched_reason`). Never drop an effect and never hide a known `fx_type` inside `unmatched`.
 - Shot size: ECU, CU, MCU, MS, WS or unknown.
 - Subject: face, person, object, text, screen, landscape, crowd or unknown.
 - Action: static, talk, walk, run, fight, drive, gesture or unknown.

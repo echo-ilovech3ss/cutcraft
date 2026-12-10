@@ -509,6 +509,11 @@ pub fn apply_director_plan(tl: &mut TimelineIR, plan: &DirectorEditPlan) {
             .insert("director_notes".to_string(), serde_json::json!(notes));
     }
 
+    if !plan.shot_breakdowns.is_empty() {
+        tl.metadata
+            .insert("shot_breakdowns".to_string(), serde_json::to_value(&plan.shot_breakdowns).unwrap_or_default());
+    }
+
     if let Some(v1) = tl.video_tracks.first_mut() {
         for ov in &plan.shot_overrides {
             if let Some(clip) = v1.clips.get_mut(ov.shot_index) {
