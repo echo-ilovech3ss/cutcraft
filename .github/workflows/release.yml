@@ -1,0 +1,187 @@
+name: Release Windows and macOS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.2.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: cutcraft-backend.exe
+            archive: zip
+          - name: macos-aarch64
+            os: macos-14
+            target: aarch64-apple-darwin
+            bin_name: cutcraft-backend
+            archive: tar.gz
+          - name: macos-x86_64
+            os: macos-14
+            target: x86_64-apple-darwin
+            bin_name: cutcraft-backend
+            archive: tar.gz
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run build
+
+      - name: Build backend (${{ matrix.target }})
+        working-directory: backend
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Determine release version
+        id: version
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v0.2.0"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage release bundle (macOS)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          BUNDLE="cutcraft-${{ steps.version.outputs.tag }}-${{ matrix.name }}"
+          STAGE="dist/${BUNDLE}"
+          mkdir -p "${STAGE}/frontend" "${STAGE}/backend"
+          cp "backend/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "${STAGE}/cutcraft-backend"
+          chmod +x "${STAGE}/cutcraft-backend"
+          cp "scripts/release/Launch CutCraft.command" "${STAGE}/Launch CutCraft.command"
+          chmod +x "${STAGE}/Launch CutCraft.command"
+          cp "scripts/release/QUICKSTART.md" "${STAGE}/QUICKSTART.md"
+          cp "README.md" "${STAGE}/README.md"
+          cp -R "frontend/dist" "${STAGE}/frontend/dist"
+          cp -R "skills" "${STAGE}/skills"
+          cp -R "kit" "${STAGE}/kit"
+          cp -R "styles" "${STAGE}/styles"
+          cp -R "assets" "${STAGE}/assets"
+          cp -R "premiere-uxp-plugin" "${STAGE}/premiere-uxp-plugin"
+          cp -R "backend/scripts" "${STAGE}/backend/scripts"
+          rm -rf "${STAGE}/backend/scripts/tests" "${STAGE}/backend/scripts/__pycache__" "${STAGE}/backend/scripts/.pytest_cache"
+          find "${STAGE}" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+          tar -C dist -czf "dist/${BUNDLE}.tar.gz" "${BUNDLE}"
+
+      - name: Stage release bundle (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $bundle = "cutcraft-$tag-${{ matrix.name }}"
+          $stage = "dist/$bundle"
+          New-Item -ItemType Directory -Force -Path "$stage/frontend", "$stage/backend" | Out-Null
+          Copy-Item "backend/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "$stage/cutcraft-backend.exe"
+          Copy-Item "scripts/release/Launch CutCraft.bat" "$stage/Launch CutCraft.bat"
+          Copy-Item "scripts/release/QUICKSTART.md" "$stage/QUICKSTART.md"
+          Copy-Item "README.md" "$stage/README.md"
+          Copy-Item -Recurse "frontend/dist" "$stage/frontend/dist"
+          Copy-Item -Recurse "skills" "$stage/skills"
+          Copy-Item -Recurse "kit" "$stage/kit"
+          Copy-Item -Recurse "styles" "$stage/styles"
+          Copy-Item -Recurse "assets" "$stage/assets"
+          Copy-Item -Recurse "premiere-uxp-plugin" "$stage/premiere-uxp-plugin"
+          Copy-Item -Recurse "backend/scripts" "$stage/backend/scripts"
+          Remove-Item -Recurse -Force "$stage/backend/scripts/tests" -ErrorAction SilentlyContinue
+          Get-ChildItem -Path $stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path $stage -DestinationPath "dist/$bundle.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-${{ matrix.name }}
+          path: dist/cutcraft-*.${{ matrix.archive }}
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: release-assets
+        run: sha256sum cutcraft-* > SHA256SUMS.txt
+
+      - name: Determine release tag
+        id: version
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v0.2.0"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: CutCraft ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## CutCraft ${{ steps.version.outputs.tag }} (Windows & macOS)
+
+            Ready-to-run builds for **Windows (x64)** and **macOS (Apple Silicon & Intel)** with all built-in editing skills plus 26 creator and animation skills integrated:
+
+            - **In This Town (Roblox)** (`/roblox-in-this-town`)
+            - **Zack D Director** (`/zackd-director`)
+            - **Cartoon 3D Short** (`/cartoon-3d-short`)
+            - **Animation Skills Suite + Shared Kit** (`/map-route`, `/stick-figure`, `/pro-video-edit`, `/kurzgesagt`, `/dan-koe`, `/minecraft`, `/low-poly`, `/orbit-reel`, `/explainer`, `/graph`, `/visual-notes`, `/ranking-list`, `/scene-switch`, `/shape-shift`, `/split-screen`, `/storytelling`, `/trial-reels`, `/picture-stack`, `/behind-the-person`, `/breakdown`, `/minimalistic-graphics`, `/zach-d-films`, `/zach-3d-films`)
+
+            ### Quick Start
+            - **Windows**: Download `cutcraft-${{ steps.version.outputs.tag }}-windows-x86_64.zip`, extract, and double-click `Launch CutCraft.bat`.
+            - **macOS (Apple Silicon / M1-M4)**: Download `cutcraft-${{ steps.version.outputs.tag }}-macos-aarch64.tar.gz`, extract, and double-click `Launch CutCraft.command`.
+            - **macOS (Intel)**: Download `cutcraft-${{ steps.version.outputs.tag }}-macos-x86_64.tar.gz`, extract, and double-click `Launch CutCraft.command`.
+
+            See `QUICKSTART.md` inside the archive for optional local rendering tools (`ffmpeg`, `yt-dlp`, Python 3).
+          files: |
+            release-assets/cutcraft-*
+            release-assets/SHA256SUMS.txt

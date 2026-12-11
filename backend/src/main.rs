@@ -180,6 +180,18 @@ fn resolve_project_root() -> PathBuf {
             return parent.to_path_buf();
         }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            if exe_dir.join("skills").exists() {
+                return exe_dir.to_path_buf();
+            }
+            if let Some(exe_parent) = exe_dir.parent() {
+                if exe_parent.join("skills").exists() {
+                    return exe_parent.to_path_buf();
+                }
+            }
+        }
+    }
     cwd
 }
 
@@ -1503,6 +1515,46 @@ mod tests {
         for id in ["edit", "reel-recreate", "reference-edit", "smart-clean", "auto-captions", "match-cut", "craftee-flims"] {
             assert!(found.iter().any(|s| s.id == id), "missing skill {id}");
         }
+    }
+
+    #[test]
+    fn test_skill_discovery_finds_imported_creator_skills() {
+        let root = resolve_project_root();
+        let found = skills::loader::discover_skills(&root, &[]);
+        for id in [
+            "roblox-in-this-town",
+            "zackd-director",
+            "cartoon-3d-short",
+            "behind-the-person",
+            "breakdown",
+            "dan-koe",
+            "explainer",
+            "graph",
+            "kurzgesagt",
+            "low-poly",
+            "map-route",
+            "minecraft",
+            "minimalistic-graphics",
+            "orbit-reel",
+            "picture-stack",
+            "pro-video-edit",
+            "ranking-list",
+            "scene-switch",
+            "shape-shift",
+            "split-screen",
+            "stick-figure",
+            "storytelling",
+            "trial-reels",
+            "visual-notes",
+            "zach-3d-films",
+            "zach-d-films",
+        ] {
+            let skill = found.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("missing imported skill {id}"));
+            assert!(!skill.name.trim().is_empty(), "empty name for {id}");
+            assert!(!skill.description.trim().is_empty(), "empty description for {id}");
+            assert_eq!(skill.slash_command, format!("/{id}"), "unexpected slash command for {id}");
+        }
+        assert!(root.join("kit").join("reel.py").exists(), "shared animation kit missing");
     }
 
     #[test]

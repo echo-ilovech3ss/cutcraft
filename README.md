@@ -26,6 +26,10 @@ Small MoE models fail when asked to guess frame numbers or write raw Premiere XM
 | `/auto-captions` | Word-level captions through the Whisper API, with an offline VAD fallback. Writes `.srt` and `.xml`. |
 | `/match-cut` | Scores motion energy across the attached clips and builds an escalating match-cut sequence. |
 | `/craftee-flims` | Polyglot Python template that shows how a Roblox 3D city animation skill compiles into Premiere Pro. |
+| `/roblox-in-this-town` | Viral 9:16 Roblox story shorts ("In this town...") via Roblox Studio MCP (from `29Sandesh/roblox-in-this-town`). |
+| `/zackd-director` | Zack D Films style 3D explainer shorts with character consistency, motion clips, narration and captions (from `29Sandesh/zack-style-ai-video`). |
+| `/cartoon-3d-short` | 2D-in-3D vertical animated story shorts using Three.js and Remotion (from `29Sandesh/antigravity-animated-shorts`). |
+| Animation skills suite (23 skills + `kit/`) | `/map-route`, `/stick-figure`, `/pro-video-edit`, `/kurzgesagt`, `/dan-koe`, `/minecraft`, `/low-poly`, `/orbit-reel`, `/explainer`, `/graph`, `/visual-notes`, `/ranking-list`, `/scene-switch`, `/shape-shift`, `/split-screen`, `/storytelling`, `/trial-reels`, `/picture-stack`, `/behind-the-person`, `/breakdown`, `/minimalistic-graphics`, `/zach-d-films`, `/zach-3d-films` (from `29Sandesh/antigravity-animation-skills`). |
 
 Behind the entry points there are two kinds of internal skills. They do not show up in the slash menu.
 
