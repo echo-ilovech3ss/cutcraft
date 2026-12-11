@@ -1,6 +1,6 @@
 [package]
 name = "cutcraft-backend"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "High-performance Rust agentic video editor & Premiere Pro timeline compiler built for small/local LLMs and drop-in skills"
 
